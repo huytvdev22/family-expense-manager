@@ -1,6 +1,6 @@
-import type { Category, FinancialGoal } from '../types';
+import type { Category, CreditCard, FinancialGoal } from '../types';
 
-export type AIPromptPurpose = 'EXPENSE' | 'INCOME' | 'PENDING' | 'DEBT_PAYMENT' | 'ALL';
+export type AIPromptPurpose = 'EXPENSE' | 'CREDIT_CARD' | 'INCOME' | 'PENDING' | 'DEBT_PAYMENT' | 'ALL';
 
 export interface AIPromptPurposeOption {
   id: AIPromptPurpose;
@@ -15,8 +15,15 @@ export const AI_PROMPT_PURPOSES: AIPromptPurposeOption[] = [
     id: 'EXPENSE',
     title: 'Khoản chi tiêu',
     badge: 'Chi tiêu',
-    description: 'Trích xuất lịch sử trừ tiền ngân hàng, bill mua sắm, quẹt thẻ...',
+    description: 'Trích xuất lịch sử trừ tiền ngân hàng, bill mua sắm, chuyển khoản...',
     colorClass: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]'
+  },
+  {
+    id: 'CREDIT_CARD',
+    title: 'Sao kê thẻ tín dụng',
+    badge: 'Thẻ tín dụng',
+    description: 'Trích xuất giao dịch quẹt thẻ, tự lọc dòng trả nợ thẻ cũ & hoàn tiền...',
+    colorClass: 'bg-[#E0E7FF] text-[#3730A3] border-[#C7D2FE]'
   },
   {
     id: 'DEBT_PAYMENT',
@@ -52,18 +59,22 @@ interface GeneratePromptParams {
   purpose: AIPromptPurpose;
   categories: Category[];
   debtGoals?: FinancialGoal[];
+  creditCards?: CreditCard[];
+  defaultCardId?: string | null;
   memberNames?: string[];
   currentRole?: 'Chồng' | 'Vợ';
 }
 
 /**
  * Sinh Prompt chuẩn cho AI (ChatGPT, Gemini, Claude)
- * Tự động chèn danh sách danh mục thực tế của tổ ấm, các khoản nợ và vai trò thành viên
+ * Tự động chèn danh sách danh mục thực tế của tổ ấm, thẻ tín dụng, các khoản nợ và vai trò thành viên
  */
 export function generateAIPrompt({
   purpose,
   categories,
   debtGoals = [],
+  creditCards = [],
+  defaultCardId = null,
   memberNames = ['Chồng', 'Vợ'],
   currentRole = 'Chồng'
 }: GeneratePromptParams): string {
@@ -87,9 +98,79 @@ export function generateAIPrompt({
     ? activeDebtTitles.join(', ')
     : 'Vay ngân hàng mua nhà, Vay mua xe, Khoản nợ gia đình';
 
+  // Danh sách thẻ tín dụng đang hoạt động
+  const activeCards = creditCards.filter((c) => c.isActive);
+  const selectedCard = defaultCardId ? activeCards.find((c) => c.id === defaultCardId) : undefined;
+  const cardListStr = activeCards.length > 0
+    ? activeCards.map((c) => `${c.name} (••${c.last4Digits})`).join(', ')
+    : '';
+  const sampleCardName = selectedCard?.name || activeCards[0]?.name || '';
+
   const activeMembersStr = memberNames.join(' / ');
 
-  // 1. MỤC ĐÍCH: TRẢ NỢ VAY (CHUYÊN SÂU GỐC & LÃI)
+  // 1. MỤC ĐÍCH: SAO KÊ THẺ TÍN DỤNG
+  if (purpose === 'CREDIT_CARD') {
+    const catListStr = expenseCategories.length > 0
+      ? expenseCategories.join(', ')
+      : 'Ăn uống, Đi chợ, Điện nước, Mua sắm, Di chuyển & Xăng, Nhà cửa, Khác';
+    const cashbackCat = categories.find((c) => c.id === 'cat_income_cashback')?.name || 'Hoàn tiền thẻ';
+
+    const cardInstruction = selectedCard
+      ? `Thẻ đang dùng mặc định là "${selectedCard.name}" (4 số cuối ${selectedCard.last4Digits}). Nếu trên ảnh ghi rõ tên thẻ khác hoặc 4 số cuối thuộc danh sách [${cardListStr}] thì ưu tiên điền tên thẻ khớp trên ảnh, nếu không thấy ghi rõ tên thẻ thì điền "${selectedCard.name}".`
+      : activeCards.length > 0
+      ? `Nếu ảnh có hiển thị tên thẻ hoặc 4 số cuối khớp với danh sách [${cardListStr}], điền đúng tên thẻ đó (VD: "${activeCards[0].name}"). Nếu ảnh không ghi rõ tên thẻ thì để trống "".`
+      : `Nếu ảnh có hiển thị tên thẻ (VD: HSBC, Techcombank, VIB, VPBank...), hãy ghi tên thẻ; nếu không rõ thì để trống "".`;
+
+    return `Hãy đọc ảnh chụp màn hình sao kê thẻ tín dụng / lịch sử giao dịch thẻ / tin nhắn thông báo quẹt thẻ đính kèm và trích xuất TOÀN BỘ các giao dịch chi tiêu & hoàn tiền thành một mảng JSON thuần túy đặt bên trong codeblock markdown \`\`\`json ... \`\`\`. Chỉ trả về codeblock JSON này, không viết thêm bất kỳ lời chào hay giải thích nào khác.
+
+Quy tắc trích xuất QUAN TRỌNG:
+- BỎ QUA các dòng tổng hợp (Tổng dư nợ, Dư nợ đầu kỳ/cuối kỳ, Hạn mức khả dụng, Thanh toán tối thiểu).
+- BỎ QUA các dòng thanh toán dư nợ thẻ từ chủ thẻ trả cho ngân hàng (VD: "PAYMENT THANK YOU", "THANH TOAN THE TIN DUNG", "TRA NO THE", "AUTO DEBIT PAYMENT"), vì đây không phải giao dịch quẹt thẻ mới.
+- Với từng giao dịch hợp lệ:
+1. "date": Ngày giao dịch theo định dạng "YYYY-MM-DD" (nếu ảnh chỉ ghi ngày tháng như 06/11 thì lấy năm hiện tại là ${currentYear}, ví dụ: "${currentYear}-11-06").
+2. "amount": Số tiền nguyên dương bằng VND (VD: 250000, không dấu âm "-", không dấu chấm phẩy, không chữ "đ" hay "VND").
+3. "type":
+   - Giao dịch quẹt thẻ / mua sắm / thanh toán dịch vụ / phí thường niên -> "EXPENSE".
+   - Giao dịch hoàn tiền (Cashback / Hoàn tiền / Refund) -> "INCOME".
+4. "category":
+   - Nếu "type" là "EXPENSE": BẮT BUỘC chọn 1 danh mục phù hợp nhất trong [${catListStr}]. Không rõ thì chọn "Khác".
+   - Nếu "type" là "INCOME" (hoàn tiền thẻ): điền "${cashbackCat}".
+5. "paymentMethod": Cố định là "CREDIT_CARD".
+6. "cardName": ${cardInstruction}
+7. "isCashback": true nếu là tiền hoàn/Cashback, false nếu là giao dịch chi tiêu.
+8. "note": Tên cửa hàng / đơn vị chấp nhận thẻ / nội dung giao dịch.
+9. "paidBy": "${activeMembersStr}" (mặc định "${currentRole}").
+
+Định dạng mẫu bắt buộc:
+\`\`\`json
+[
+  {
+    "date": "${currentYear}-11-06",
+    "amount": 345000,
+    "type": "EXPENSE",
+    "category": "Đi chợ",
+    "paymentMethod": "CREDIT_CARD",
+    "cardName": "${sampleCardName}",
+    "isCashback": false,
+    "note": "WINMART+ HO CHI MINH",
+    "paidBy": "${currentRole}"
+  },
+  {
+    "date": "${currentYear}-11-05",
+    "amount": 120000,
+    "type": "INCOME",
+    "category": "${cashbackCat}",
+    "paymentMethod": "CREDIT_CARD",
+    "cardName": "${sampleCardName}",
+    "isCashback": true,
+    "note": "Hoan tien giao dich the tin dung",
+    "paidBy": "${currentRole}"
+  }
+]
+\`\`\``;
+  }
+
+  // 2. MỤC ĐÍCH: TRẢ NỢ VAY (CHUYÊN SÂU GỐC & LÃI)
   if (purpose === 'DEBT_PAYMENT') {
     return `Hãy đọc ảnh chụp màn hình lịch sử giao dịch ngân hàng / biên nhận chuyển tiền trả nợ đính kèm và trích xuất TOÀN BỘ các khoản trả nợ thành một mảng JSON thuần túy đặt bên trong codeblock markdown \`\`\`json ... \`\`\`. Chỉ trả về codeblock JSON này, không viết thêm bất kỳ lời chào hay giải thích nào khác.
 
@@ -142,6 +223,10 @@ Quy tắc trích xuất:
       ? `\nLưu ý đặc biệt cho khoản trả nợ: Nếu giao dịch là trả nợ cho một trong các khoản [${debtListStr}], hãy điền "category": "Trả nợ ngân hàng", kèm "goalName": "Tên khoản nợ" và "debtPaymentType": "PRINCIPAL" (nếu trả gốc) hoặc "INTEREST" (nếu trả lãi).`
       : '';
 
+    const cardNotice = activeCards.length > 0
+      ? `\n7. "paymentMethod": Nếu là giao dịch quẹt thẻ tín dụng (có nhắc đến thẻ tín dụng / POS / tên hoặc 4 số cuối thuộc [${cardListStr}]) -> ghi "CREDIT_CARD" và kèm "cardName": "Tên thẻ khớp nhất"${selectedCard ? ` (mặc định nếu không rõ tên thẻ khi quẹt thẻ thì dùng "${selectedCard.name}")` : ''}. Nếu là tiền mặt / chuyển khoản thường -> ghi "CASH".\n8. "isCardSettlement": true nếu giao dịch này là chuyển tiền từ tài khoản để thanh toán sao kê / trả dư nợ thẻ tín dụng (tránh đếm trùng), ngược lại bỏ qua hoặc false.`
+      : `\n7. "isCardSettlement": true nếu giao dịch là trả tiền sao kê / thanh toán dư nợ thẻ tín dụng (tránh đếm trùng), ngược lại false.`;
+
     return `Hãy đọc ảnh chụp màn hình lịch sử giao dịch ngân hàng / hóa đơn / biên lai đính kèm và trích xuất TOÀN BỘ các khoản chi tiêu thành một mảng JSON thuần túy đặt bên trong codeblock markdown \`\`\`json ... \`\`\`. Chỉ trả về codeblock JSON này, không viết thêm bất kỳ lời chào hay giải thích nào khác.
 
 Quy tắc trích xuất:
@@ -150,7 +235,7 @@ Quy tắc trích xuất:
 3. "type": Cố định là "EXPENSE".
 4. "category": BẮT BUỘC chọn 1 tên danh mục phù hợp nhất trong danh sách sau: [${catListStr}]. Nếu không chắc chắn hãy chọn "Khác".${debtNotice}
 5. "note": Nội dung chuyển khoản, tên quán/cửa hàng hoặc người nhận tiền.
-6. "paidBy": "${activeMembersStr}" (nếu ảnh không thể hiện rõ ai chi thì mặc định để "${currentRole}").
+6. "paidBy": "${activeMembersStr}" (nếu ảnh không thể hiện rõ ai chi thì mặc định để "${currentRole}").${cardNotice}
 
 Định dạng mẫu bắt buộc:
 \`\`\`json
@@ -161,7 +246,8 @@ Quy tắc trích xuất:
     "type": "EXPENSE",
     "category": "Ăn uống",
     "note": "Cà phê sáng Highlands",
-    "paidBy": "${currentRole}"
+    "paidBy": "${currentRole}",
+    "paymentMethod": "CASH"
   }
 ]
 \`\`\``;
@@ -237,6 +323,10 @@ Quy tắc trích xuất:
     ? `\nLưu ý đặc biệt cho khoản trả nợ: Nếu giao dịch là trả nợ cho các khoản [${debtListStr}], hãy điền "category": "Trả nợ ngân hàng", kèm "goalName": "Tên khoản nợ" và "debtPaymentType": "PRINCIPAL" (nếu trả gốc) hoặc "INTEREST" (nếu trả lãi).`
     : '';
 
+  const cardNoticeAll = activeCards.length > 0
+    ? `\n7. "paymentMethod": Nếu là giao dịch quẹt thẻ tín dụng (có nhắc đến thẻ tín dụng / POS / tên hoặc 4 số cuối thuộc [${cardListStr}]) -> ghi "CREDIT_CARD" và kèm "cardName": "Tên thẻ khớp nhất". Ngược lại ghi "CASH".\n8. "isCardSettlement": true nếu là giao dịch trả tiền sao kê / thanh toán dư nợ thẻ tín dụng (tránh đếm trùng), ngược lại false.`
+    : `\n7. "isCardSettlement": true nếu là giao dịch trả tiền sao kê / thanh toán dư nợ thẻ tín dụng (tránh đếm trùng), ngược lại false.`;
+
   return `Hãy đọc ảnh chụp sao kê tài khoản ngân hàng / lịch sử biến động số dư đính kèm và trích xuất TOÀN BỘ các giao dịch (cả tiền vào và tiền ra) thành một mảng JSON thuần túy đặt bên trong codeblock markdown \`\`\`json ... \`\`\`. Chỉ trả về codeblock JSON này, không viết thêm bất kỳ lời giải thích nào khác.
 
 Quy tắc trích xuất:
@@ -247,7 +337,7 @@ Quy tắc trích xuất:
    - Với khoản chi (EXPENSE), chọn 1 trong: [${allExpenseStr}].
    - Với khoản thu (INCOME), chọn 1 trong: [${allIncomeStr}].${debtNoticeAll}
 5. "note": Nội dung chuyển khoản hoặc tên đơn vị giao dịch.
-6. "paidBy": "${activeMembersStr}" (mặc định "${currentRole}").
+6. "paidBy": "${activeMembersStr}" (mặc định "${currentRole}").${cardNoticeAll}
 
 Định dạng mẫu bắt buộc:
 \`\`\`json
@@ -258,7 +348,8 @@ Quy tắc trích xuất:
     "type": "EXPENSE",
     "category": "Ăn uống",
     "note": "Chuyển tiền ăn trưa",
-    "paidBy": "${currentRole}"
+    "paidBy": "${currentRole}",
+    "paymentMethod": "CASH"
   },
   {
     "date": "${currentYear}-11-05",

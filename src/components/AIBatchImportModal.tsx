@@ -16,7 +16,10 @@ import {
   Loader2,
   Info,
   Target,
-  Landmark
+  Landmark,
+  CreditCard as CreditCardIcon,
+  ExternalLink,
+  AlertTriangle
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatVND, getLocalDateString } from '../utils/currency';
@@ -36,7 +39,7 @@ import {
   parseAITransactionsJson,
   parseAIPendingExpensesJson
 } from '../utils/jsonTransactionParser';
-import type { Category, DebtPaymentType } from '../types';
+import type { Category, DebtPaymentType, Transaction } from '../types';
 
 interface AIBatchImportModalProps {
   isOpen: boolean;
@@ -54,6 +57,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     userRole,
     activeHousehold,
     financialGoals,
+    activeCreditCards,
+    creditCards,
     logBatchTransactions,
     logBatchPendingExpenses,
     firebaseUser
@@ -63,8 +68,11 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
   // Tab chính: 'PROMPT' (Lấy prompt) | 'IMPORT' (Dán & Phê duyệt)
   const [activeTab, setActiveTab] = useState<'PROMPT' | 'IMPORT'>('PROMPT');
 
-  // Mục đích trích xuất: 'EXPENSE' | 'INCOME' | 'PENDING' | 'ALL'
+  // Mục đích trích xuất: 'EXPENSE' | 'CREDIT_CARD' | 'INCOME' | 'PENDING' | 'DEBT_PAYMENT' | 'ALL'
   const [selectedPurpose, setSelectedPurpose] = useState<AIPromptPurpose>(initialPurpose);
+
+  // Thẻ tín dụng mặc định (khi dùng chế độ sao kê thẻ hoặc gán nhanh cho lô chi tiêu)
+  const [selectedDefaultCardId, setSelectedDefaultCardId] = useState<string | null>(null);
 
   // Trạng thái đã sao chép Prompt
   const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
@@ -93,21 +101,27 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     return (financialGoals || []).filter((g) => g.type === 'DEBT_PAYOFF');
   }, [financialGoals]);
 
-  // Sinh Prompt động theo mục đích và danh mục hiện tại của gia đình
+  // Sinh Prompt động theo mục đích, danh mục và thẻ tín dụng hiện tại của gia đình
   const currentPrompt = useMemo(() => {
     return generateAIPrompt({
       purpose: selectedPurpose,
       categories,
       debtGoals,
+      creditCards: activeCreditCards,
+      defaultCardId: selectedDefaultCardId,
       memberNames,
       currentRole: userRole
     });
-  }, [selectedPurpose, categories, debtGoals, memberNames, userRole]);
+  }, [selectedPurpose, categories, debtGoals, activeCreditCards, selectedDefaultCardId, memberNames, userRole]);
 
   // Reset form khi mở modal
   useEffect(() => {
     if (isOpen) {
       setActiveTab('PROMPT');
+      setSelectedPurpose(initialPurpose);
+      setSelectedDefaultCardId(
+        initialPurpose === 'CREDIT_CARD' ? activeCreditCards[0]?.id || null : null
+      );
       setRawJsonInput('');
       setParseError(null);
       setIsReviewMode(false);
@@ -116,20 +130,62 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
       setIsSubmitting(false);
       setCopiedPrompt(false);
     }
-  }, [isOpen]);
+  }, [isOpen, initialPurpose]);
+
+  // Helper copy đồng bộ + fallback execCommand để hoạt động ổn định cả khi mở link trên iOS/Android
+  const copyTextSafely = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Thử fallback bên dưới
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      textarea.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
 
   // Sao chép Prompt vào clipboard
   const handleCopyPrompt = async () => {
     playActionClick();
     triggerHaptic(12);
-    try {
-      await navigator.clipboard.writeText(currentPrompt);
+    const copied = await copyTextSafely(currentPrompt);
+    if (copied) {
       setCopiedPrompt(true);
       showToast('Đã sao chép câu lệnh gửi AI vào bộ nhớ tạm!', 'success');
       setTimeout(() => setCopiedPrompt(false), 3000);
-    } catch {
+    } else {
       showToast('Không thể sao chép tự động. Hãy bôi đen và copy thủ công nhé!', 'warning');
     }
+  };
+
+  // Copy đồng thời để thẻ <a> mở Gemini hoạt động mượt theo Universal Link / App Link trên iOS & Android
+  const handleCopyAndOpenGemini = () => {
+    playActionClick();
+    triggerHaptic(12);
+    void copyTextSafely(currentPrompt).then((copied) => {
+      if (copied) {
+        setCopiedPrompt(true);
+        showToast('Đã copy câu lệnh! Hãy bấm Dán (Paste) và gửi ảnh trong Gemini.', 'success');
+        setTimeout(() => setCopiedPrompt(false), 3000);
+      } else {
+        showToast('Đang mở Gemini — nếu chưa tự copy, hãy quay lại sao chép câu lệnh nhé!', 'warning');
+      }
+    });
   };
 
   // Dán từ Clipboard vào ô textarea
@@ -199,6 +255,39 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     "goalName": "${debtTitle}",
     "debtPaymentType": "INTEREST",
     "note": "Trừ tiền lãi vay tháng 11",
+    "paidBy": "${userRole}"
+  }
+]
+\`\`\``;
+      setRawJsonInput(sample);
+    } else if (selectedPurpose === 'CREDIT_CARD') {
+      const targetCard =
+        (selectedDefaultCardId ? activeCreditCards.find((c) => c.id === selectedDefaultCardId) : undefined) ||
+        activeCreditCards[0];
+      const cardNameSample = targetCard?.name || 'HSBC';
+      const cashbackCatName = categories.find((c) => c.id === 'cat_income_cashback')?.name || 'Hoàn tiền thẻ';
+      const sample = `\`\`\`json
+[
+  {
+    "date": "${sampleYear}-11-06",
+    "amount": 345000,
+    "type": "EXPENSE",
+    "category": "Đi chợ",
+    "paymentMethod": "CREDIT_CARD",
+    "cardName": "${cardNameSample}",
+    "isCashback": false,
+    "note": "WINMART+ MUA THUC PHAM",
+    "paidBy": "${userRole}"
+  },
+  {
+    "date": "${sampleYear}-11-05",
+    "amount": 120000,
+    "type": "INCOME",
+    "category": "${cashbackCatName}",
+    "paymentMethod": "CREDIT_CARD",
+    "cardName": "${cardNameSample}",
+    "isCashback": true,
+    "note": "Hoan tien giao dich the tin dung",
     "paidBy": "${userRole}"
   }
 ]
@@ -282,7 +371,14 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
       setParseError(null);
       showToast(`Đã nhận diện thành công ${result.items.length} khoản chờ!`, 'success');
     } else {
-      const result = parseAITransactionsJson(rawJsonInput, categories, debtGoals, userRole);
+      const result = parseAITransactionsJson(
+        rawJsonInput,
+        categories,
+        debtGoals,
+        userRole,
+        creditCards,
+        selectedDefaultCardId
+      );
       if (!result.success || result.items.length === 0) {
         setParseError(result.error || 'Không trích xuất được giao dịch nào.');
         return;
@@ -345,9 +441,49 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
   const totalExpenseAmount = parsedTransactions
     .filter((tx) => tx.selected && tx.type === 'EXPENSE')
     .reduce((sum, tx) => sum + tx.amount, 0);
+  const totalCardExpenseAmount = parsedTransactions
+    .filter((tx) => tx.selected && tx.type === 'EXPENSE' && tx.paymentMethod === 'CREDIT_CARD')
+    .reduce((sum, tx) => sum + tx.amount, 0);
   const totalIncomeAmount = parsedTransactions
     .filter((tx) => tx.selected && tx.type === 'INCOME')
     .reduce((sum, tx) => sum + tx.amount, 0);
+
+  // Áp dụng nhanh phương thức thanh toán (Tiền mặt hoặc 1 thẻ tín dụng) cho các giao dịch đang chọn
+  const handleApplyPaymentMethodToSelected = (cardId: string | null) => {
+    playActionClick();
+    triggerHaptic(8);
+    const chosenCard = cardId ? activeCreditCards.find((c) => c.id === cardId) : undefined;
+    setParsedTransactions((prev) =>
+      prev.map((tx) => {
+        if (!tx.selected) return tx;
+        if (tx.type === 'EXPENSE' && !tx.goalId) {
+          return chosenCard
+            ? {
+                ...tx,
+                paymentMethod: 'CREDIT_CARD',
+                cardId: chosenCard.id,
+                cardName: chosenCard.name
+              }
+            : {
+                ...tx,
+                paymentMethod: 'CASH',
+                cardId: undefined,
+                cardName: undefined
+              };
+        }
+        if (tx.type === 'INCOME' && (tx.isCashback || tx.categoryId === 'cat_income_cashback') && chosenCard) {
+          return {
+            ...tx,
+            paymentMethod: 'CREDIT_CARD',
+            cardId: chosenCard.id,
+            cardName: chosenCard.name,
+            isCashback: true
+          };
+        }
+        return tx;
+      })
+    );
+  };
 
   // Thống kê cho khoản chờ
   const selectedPendingCount = parsedPendingItems.filter((p) => p.selected).length;
@@ -402,20 +538,53 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
 
       setIsSubmitting(true);
       try {
-        const payload = txsToSave.map((tx) => ({
-          amount: tx.amount,
-          type: tx.type,
-          categoryId: tx.categoryId,
-          categoryName: tx.categoryName,
-          categoryKey: tx.categoryKey,
-          paidBy: tx.paidBy,
-          paidByUid: firebaseUser?.uid || '',
-          date: tx.date || getLocalDateString(),
-          note: tx.note.trim(),
-          goalId: tx.goalId,
-          goalName: tx.goalName,
-          debtPaymentType: tx.debtPaymentType
-        }));
+        const payload: Omit<Transaction, 'id' | 'createdAt' | 'timestamp'>[] = txsToSave.map((tx) => {
+          const baseTx: Omit<Transaction, 'id' | 'createdAt' | 'timestamp'> = {
+            amount: tx.amount,
+            type: tx.type,
+            categoryId: tx.categoryId,
+            categoryName: tx.categoryName,
+            categoryKey: tx.categoryKey,
+            paidBy: tx.paidBy,
+            paidByUid: firebaseUser?.uid || '',
+            date: tx.date || getLocalDateString(),
+            note: tx.note.trim(),
+            goalId: tx.goalId,
+            goalName: tx.goalName,
+            debtPaymentType: tx.debtPaymentType
+          };
+
+          const isCashbackTx =
+            tx.type === 'INCOME' && (tx.isCashback || tx.categoryId === 'cat_income_cashback');
+
+          if (tx.type === 'EXPENSE' && tx.paymentMethod === 'CREDIT_CARD' && !tx.goalId) {
+            const matchedCard = tx.cardId
+              ? creditCards.find((c) => c.id === tx.cardId)
+              : undefined;
+            baseTx.paymentMethod = 'CREDIT_CARD';
+            baseTx.isSettled = false;
+            if (matchedCard) {
+              baseTx.cardId = matchedCard.id;
+              baseTx.cardName = matchedCard.name;
+            } else if (tx.cardName) {
+              baseTx.cardName = tx.cardName;
+            }
+          } else if (isCashbackTx) {
+            const targetCard =
+              (tx.cardId ? creditCards.find((c) => c.id === tx.cardId) : undefined) ||
+              activeCreditCards[0];
+            baseTx.paymentMethod = 'CREDIT_CARD';
+            baseTx.isCashback = true;
+            if (targetCard) {
+              baseTx.cardId = targetCard.id;
+              baseTx.cardName = targetCard.name;
+            }
+          } else {
+            baseTx.paymentMethod = 'CASH';
+          }
+
+          return baseTx;
+        });
 
         await logBatchTransactions(payload);
         playSuccessChime();
@@ -624,6 +793,11 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                           Tổng chi: <strong className="text-[#B45309]">{formatVND(totalExpenseAmount)}</strong>
                         </span>
                       )}
+                      {totalCardExpenseAmount > 0 && (
+                        <span>
+                          Quẹt thẻ: <strong className="text-[#3730A3]">{formatVND(totalCardExpenseAmount)}</strong>
+                        </span>
+                      )}
                       {totalIncomeAmount > 0 && (
                         <span>
                           Tổng thu: <strong className="text-[#047857]">+{formatVND(totalIncomeAmount)}</strong>
@@ -632,11 +806,43 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Thanh gắn nhanh phương thức thanh toán / thẻ cho toàn bộ giao dịch đang chọn */}
+                {selectedPurpose !== 'PENDING' && activeCreditCards.length > 0 && (
+                  <div className="pt-2 border-t border-[#E6E2DA]/60 space-y-1.5">
+                    <span className="text-[10px] font-bold text-[#78716C] uppercase tracking-wider block">
+                      Gắn nhanh nguồn tiền cho các khoản đã chọn:
+                    </span>
+                    <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleApplyPaymentMethodToSelected(null)}
+                        className="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-white border border-[#E6E2DA] text-[#1C1917] hover:border-[#0F3D39] shrink-0 cursor-pointer active:scale-95 transition-all"
+                      >
+                        💵 Tiền mặt / CK
+                      </button>
+                      {activeCreditCards.map((card) => (
+                        <button
+                          key={card.id}
+                          type="button"
+                          onClick={() => handleApplyPaymentMethodToSelected(card.id)}
+                          className="px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-white border border-[#E6E2DA] text-[#1C1917] hover:border-[#0F3D39] shrink-0 inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-all"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: card.color || '#0F3D39' }}
+                          />
+                          <span>{card.name} ••{card.last4Digits}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Hướng dẫn thao tác nhanh */}
               <p className="text-[11px] text-[#78716C] px-1">
-                💡 Bạn có thể chạm vào số tiền, ngày, danh mục hoặc người chi để chỉnh sửa trước khi phê duyệt lưu vào sổ cái.
+                💡 Bạn có thể chạm vào số tiền, ngày, danh mục, người chi hoặc thẻ tín dụng để chỉnh sửa trước khi phê duyệt lưu vào sổ cái.
               </p>
 
               {/* DANH SÁCH THẺ GIAO DỊCH (SỔ CÁI) */}
@@ -644,7 +850,6 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                 <div className="space-y-3">
                   {parsedTransactions.map((tx) => {
                     const isExpense = tx.type === 'EXPENSE';
-                    const matchedCat = categories.find((c) => c.id === tx.categoryId);
 
                     return (
                       <div
@@ -673,11 +878,20 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                                 triggerHaptic(8);
                                 const nextType = isExpense ? 'INCOME' : 'EXPENSE';
                                 const nextCat = categories.find((c) => c.type === nextType && !c.isArchived) || categories[0];
+                                const isNextCashback = nextType === 'INCOME' && nextCat.id === 'cat_income_cashback';
                                 handleUpdateTxField(tx.id, {
                                   type: nextType,
                                   categoryId: nextCat.id,
                                   categoryName: nextCat.name,
-                                  categoryKey: nextCat.categoryKey
+                                  categoryKey: nextCat.categoryKey,
+                                  isCashback: isNextCashback || undefined,
+                                  ...(nextType === 'INCOME' && !isNextCashback
+                                    ? {
+                                        paymentMethod: 'CASH',
+                                        cardId: undefined,
+                                        cardName: undefined
+                                      }
+                                    : {})
                                 });
                               }}
                               className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border cursor-pointer active:scale-95 transition-transform ${
@@ -745,10 +959,25 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                               onChange={(e) => {
                                 const cat = categories.find((c) => c.id === e.target.value);
                                 if (cat) {
+                                  const isNextCashback = tx.type === 'INCOME' && cat.id === 'cat_income_cashback';
                                   handleUpdateTxField(tx.id, {
                                     categoryId: cat.id,
                                     categoryName: cat.name,
-                                    categoryKey: cat.categoryKey
+                                    categoryKey: cat.categoryKey,
+                                    isCashback: isNextCashback || undefined,
+                                    ...(isNextCashback
+                                      ? {
+                                          paymentMethod: 'CREDIT_CARD',
+                                          cardId: tx.cardId || activeCreditCards[0]?.id,
+                                          cardName: tx.cardName || activeCreditCards[0]?.name
+                                        }
+                                      : tx.type === 'INCOME'
+                                      ? {
+                                          paymentMethod: 'CASH',
+                                          cardId: undefined,
+                                          cardName: undefined
+                                        }
+                                      : {})
                                   });
                                 }
                               }}
@@ -799,6 +1028,72 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                             </div>
                           </div>
                         </div>
+
+                        {/* Hàng 3.5: Nguồn thanh toán (Tiền mặt / Thẻ tín dụng) & Cảnh báo thanh toán sao kê */}
+                        {tx.isPotentialSettlement && (
+                          <div className="px-2.5 py-1.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#B45309] flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Nghi là trả sao kê thẻ tín dụng (tạm bỏ chọn để tránh đếm trùng với khoản quẹt thẻ).</span>
+                          </div>
+                        )}
+
+                        {((isExpense && !tx.goalId) || (!isExpense && (tx.isCashback || tx.categoryId === 'cat_income_cashback'))) && (activeCreditCards.length > 0 || tx.paymentMethod === 'CREDIT_CARD') && (
+                          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                            {isExpense && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateTxField(tx.id, {
+                                    paymentMethod: 'CASH',
+                                    cardId: undefined,
+                                    cardName: undefined
+                                  })
+                                }
+                                className={`px-2 py-1 rounded-xl text-[10px] font-semibold border shrink-0 transition-all cursor-pointer ${
+                                  tx.paymentMethod !== 'CREDIT_CARD'
+                                    ? 'bg-[#0F3D39] text-white border-[#0F3D39] shadow-2xs'
+                                    : 'bg-[#FAF9F6] text-[#78716C] border-[#E6E2DA] hover:bg-white'
+                                }`}
+                              >
+                                💵 Tiền mặt / CK
+                              </button>
+                            )}
+
+                            {activeCreditCards.map((card) => {
+                              const isCardSelected =
+                                tx.paymentMethod === 'CREDIT_CARD' && tx.cardId === card.id;
+                              return (
+                                <button
+                                  key={card.id}
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateTxField(tx.id, {
+                                      paymentMethod: 'CREDIT_CARD',
+                                      cardId: card.id,
+                                      cardName: card.name
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-xl text-[10px] font-semibold border shrink-0 flex items-center gap-1 transition-all cursor-pointer ${
+                                    isCardSelected
+                                      ? 'text-white border-transparent shadow-2xs'
+                                      : 'bg-[#FAF9F6] text-[#1C1917] border-[#E6E2DA] hover:bg-white'
+                                  }`}
+                                  style={isCardSelected ? { backgroundColor: card.color || '#0F3D39' } : {}}
+                                >
+                                  <CreditCardIcon className="w-3 h-3" />
+                                  <span>{card.name} ••{card.last4Digits}</span>
+                                </button>
+                              );
+                            })}
+
+                            {tx.paymentMethod === 'CREDIT_CARD' && !tx.cardId && (
+                              <span className="px-2 py-1 rounded-xl text-[10px] font-semibold bg-[#E0E7FF] text-[#3730A3] border border-[#C7D2FE] shrink-0 flex items-center gap-1">
+                                <CreditCardIcon className="w-3 h-3" />
+                                <span>{tx.cardName || 'Thẻ tín dụng'}</span>
+                              </span>
+                            )}
+                          </div>
+                        )}
 
                         {/* Hàng 4 (Tùy chọn): Gắn vào Khoản nợ & Phân loại Trả gốc / Trả lãi */}
                         {isExpense && debtGoals.length > 0 && (
@@ -993,7 +1288,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                   ========================================================================= */}
               {activeTab === 'PROMPT' && (
                 <div className="space-y-4">
-                  {/* BỘ 4 NÚT CHỌN MỤC ĐÍCH */}
+                  {/* BỘ 6 NÚT CHỌN MỤC ĐÍCH */}
                   <div>
                     <label className="text-xs font-bold text-[#78716C] uppercase tracking-wider block mb-2 font-mono">
                       Chọn mục đích bạn muốn trích xuất:
@@ -1009,6 +1304,11 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                               playActionClick();
                               triggerHaptic(8);
                               setSelectedPurpose(p.id);
+                              if (p.id === 'CREDIT_CARD') {
+                                setSelectedDefaultCardId((prev) => prev || activeCreditCards[0]?.id || null);
+                              } else {
+                                setSelectedDefaultCardId(null);
+                              }
                             }}
                             className={`p-3 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between ${
                               isSelected
@@ -1034,25 +1334,103 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                     </div>
                   </div>
 
-                  {/* NÚT COPY PROMPT CHÍNH */}
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={handleCopyPrompt}
-                      className="w-full py-3 px-4 rounded-2xl bg-[#0F3D39] hover:bg-[#174E4A] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-2xs active:scale-98 transition-all cursor-pointer"
-                    >
-                      {copiedPrompt ? (
-                        <>
-                          <Check className="w-4 h-4 text-[#A7F3D0] stroke-[2.5]" />
-                          <span>Đã sao chép câu lệnh!</span>
-                        </>
+                  {/* CHỌN THẺ TÍN DỤNG MẶC ĐỊNH (HIỂN THỊ KHI CHỌN SAO KÊ THẺ HOẶC CHI TIÊU KHI ĐÃ CÓ THẺ) */}
+                  {(selectedPurpose === 'CREDIT_CARD' ||
+                    ((selectedPurpose === 'EXPENSE' || selectedPurpose === 'ALL') && activeCreditCards.length > 0)) && (
+                    <div className="p-3 rounded-2xl bg-[#FAF9F6] border border-[#E6E2DA] space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#1C1917] flex items-center gap-1.5">
+                          <CreditCardIcon className="w-3.5 h-3.5 text-[#0F3D39]" />
+                          <span>
+                            {selectedPurpose === 'CREDIT_CARD'
+                              ? 'Chọn thẻ tín dụng đang chụp sao kê:'
+                              : 'Nguồn thanh toán mặc định (tùy chọn):'}
+                          </span>
+                        </span>
+                      </div>
+
+                      {activeCreditCards.length > 0 ? (
+                        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playActionClick();
+                              triggerHaptic(8);
+                              setSelectedDefaultCardId(null);
+                            }}
+                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border shrink-0 transition-all cursor-pointer ${
+                              selectedDefaultCardId === null
+                                ? 'bg-[#0F3D39] text-white border-[#0F3D39] shadow-2xs'
+                                : 'bg-white text-[#78716C] border-[#E6E2DA] hover:bg-[#F5F3EF]'
+                            }`}
+                          >
+                            {selectedPurpose === 'CREDIT_CARD' ? '✨ Tự nhận theo ảnh' : '💵 Tiền mặt / Tự nhận'}
+                          </button>
+                          {activeCreditCards.map((card) => {
+                            const isCardChosen = selectedDefaultCardId === card.id;
+                            return (
+                              <button
+                                key={card.id}
+                                type="button"
+                                onClick={() => {
+                                  playActionClick();
+                                  triggerHaptic(8);
+                                  setSelectedDefaultCardId(isCardChosen ? null : card.id);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border shrink-0 flex items-center gap-1.5 transition-all cursor-pointer ${
+                                  isCardChosen
+                                    ? 'text-white border-transparent shadow-2xs'
+                                    : 'bg-white text-[#1C1917] border-[#E6E2DA] hover:bg-[#F5F3EF]'
+                                }`}
+                                style={isCardChosen ? { backgroundColor: card.color || '#0F3D39' } : {}}
+                              >
+                                <CreditCardIcon className="w-3 h-3" />
+                                <span>{card.name} ••{card.last4Digits}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       ) : (
-                        <>
-                          <Copy className="w-4 h-4" />
-                          <span>Sao chép câu lệnh gửi AI (Copy Prompt)</span>
-                        </>
+                        <p className="text-[11px] text-[#78716C] leading-relaxed">
+                          Gia đình chưa thêm thẻ tín dụng nào. Bạn vẫn có thể trích xuất sao kê để kiểm tra trước, hoặc tạo thẻ trong mục Thẻ tín dụng để theo dõi chu kỳ sao kê.
+                        </p>
                       )}
-                    </button>
+                    </div>
+                  )}
+
+                  {/* NÚT COPY & MỞ GEMINI + NÚT CHỈ COPY */}
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <a
+                        href="https://gemini.google.com/app"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={handleCopyAndOpenGemini}
+                        className="w-full min-h-[44px] py-3 px-4 rounded-2xl bg-[#0F3D39] hover:bg-[#174E4A] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-2xs active:scale-98 transition-all cursor-pointer"
+                      >
+                        <Sparkles className="w-4 h-4 text-[#FEF3C7] shrink-0" />
+                        <span>Copy & Mở Gemini</span>
+                        <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                      </a>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyPrompt}
+                        className="w-full min-h-[44px] py-3 px-4 rounded-2xl bg-white hover:bg-[#FAF9F6] text-[#0F3D39] border border-[#0F3D39]/30 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-2xs active:scale-98 transition-all cursor-pointer"
+                      >
+                        {copiedPrompt ? (
+                          <>
+                            <Check className="w-4 h-4 text-[#047857] stroke-[2.5]" />
+                            <span>Đã sao chép Prompt!</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Chỉ Copy Prompt</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
 
                     <button
                       type="button"
@@ -1061,7 +1439,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                         triggerHaptic(8);
                         setActiveTab('IMPORT');
                       }}
-                      className="w-full py-2 px-3 rounded-xl border border-[#E6E2DA] hover:bg-[#FAF9F6] text-[#0F3D39] text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      className="w-full min-h-[40px] py-2 px-3 rounded-xl border border-[#E6E2DA] hover:bg-[#FAF9F6] text-[#0F3D39] text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
                     >
                       <span>Tôi đã có dữ liệu JSON từ AI → Sang bước Dán dữ liệu</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -1076,13 +1454,13 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                     </div>
                     <ol className="list-decimal list-inside space-y-1 text-[#78716C] text-[11px] leading-relaxed">
                       <li>
-                        Bấm nút <strong>"Sao chép câu lệnh"</strong> ở trên.
+                        Bấm <strong>"Copy & Mở Gemini"</strong> (hoặc <strong>"Chỉ Copy Prompt"</strong> nếu dùng ChatGPT/Claude).
                       </li>
                       <li>
-                        Mở <strong>ChatGPT</strong> hoặc <strong>Gemini</strong>, dán câu lệnh và đính kèm ảnh chụp màn hình ngân hàng / hóa đơn.
+                        Trong Gemini, bấm <strong>Dán (Paste)</strong> câu lệnh vừa copy và đính kèm ảnh chụp màn hình ngân hàng / sao kê thẻ.
                       </li>
                       <li>
-                        Khi AI trả về kết quả trong khung đen, bấm nút <strong>Copy code</strong>, rồi quay lại app chọn tab <strong>"2. Dán & Phê duyệt"</strong>!
+                        Khi AI trả về kết quả trong khung đen, bấm <strong>Copy code</strong>, rồi quay lại app chọn tab <strong>"2. Dán & Phê duyệt"</strong>!
                       </li>
                     </ol>
                   </div>

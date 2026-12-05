@@ -1,4 +1,4 @@
-import type { Category, CategoryKey, FinancialGoal, DebtPaymentType } from '../types';
+import type { Category, CategoryKey, CreditCard, FinancialGoal, DebtPaymentType, PaymentMethod } from '../types';
 import { getLocalDateString } from './currency';
 
 export interface ParsedTransactionItem {
@@ -15,6 +15,11 @@ export interface ParsedTransactionItem {
   goalId?: string;
   goalName?: string;
   debtPaymentType?: DebtPaymentType;
+  paymentMethod?: PaymentMethod;
+  cardId?: string;
+  cardName?: string;
+  isCashback?: boolean;
+  isPotentialSettlement?: boolean;
 }
 
 export interface ParsedPendingItem {
@@ -182,13 +187,48 @@ export function findMatchingCategory(
 }
 
 /**
+ * Tìm kiếm thẻ tín dụng khớp theo tên thẻ hoặc 4 số cuối
+ */
+export function findMatchingCreditCard(
+  cardHint: string | undefined,
+  creditCards: CreditCard[]
+): CreditCard | undefined {
+  if (!cardHint || creditCards.length === 0) return undefined;
+  const activePool = creditCards.filter((c) => c.isActive);
+  const pool = activePool.length > 0 ? activePool : creditCards;
+  const cleanHint = cardHint.trim().toLowerCase();
+  if (!cleanHint) return undefined;
+
+  // 1. Khớp chính xác ID hoặc tên thẻ
+  const exactMatch = pool.find(
+    (c) => c.id.toLowerCase() === cleanHint || c.name.toLowerCase() === cleanHint
+  );
+  if (exactMatch) return exactMatch;
+
+  // 2. Khớp 4 số cuối (VD: "8828" hoặc "••8828")
+  const digits = cleanHint.replace(/\D/g, '');
+  if (digits.length >= 4) {
+    const last4 = digits.slice(-4);
+    const digitsMatch = pool.find((c) => c.last4Digits === last4);
+    if (digitsMatch) return digitsMatch;
+  }
+
+  // 3. Khớp chuỗi con tên thẻ
+  return pool.find(
+    (c) => c.name.toLowerCase().includes(cleanHint) || cleanHint.includes(c.name.toLowerCase())
+  );
+}
+
+/**
  * Phân tích chuỗi JSON AI thành danh sách giao dịch Sổ cái
  */
 export function parseAITransactionsJson(
   rawInput: string,
   categories: Category[],
   debtGoals: FinancialGoal[] = [],
-  defaultRole: 'Chồng' | 'Vợ' = 'Chồng'
+  defaultRole: 'Chồng' | 'Vợ' = 'Chồng',
+  creditCards: CreditCard[] = [],
+  defaultCardId?: string | null
 ): ParseResult<ParsedTransactionItem> {
   const cleanJson = extractJsonFromText(rawInput);
   if (!cleanJson) {
@@ -287,15 +327,77 @@ export function parseAITransactionsJson(
       }
     }
 
-    // Map danh mục (nếu có gắn nợ thì ưu tiên danh mục Trả nợ ngân hàng)
-    const rawCatName = goalId
-      ? 'Trả nợ ngân hàng'
-      : String(item.category || item.danhMuc || item.phanLoai || note || '');
-    const matchedCategory = findMatchingCategory(rawCatName, type, categories);
+    // Nhận diện thẻ tín dụng / phương thức thanh toán & hoàn tiền (Cashback)
+    const rawPaymentMethod = String(item.paymentMethod || item.phuongThuc || '').trim().toUpperCase();
+    const rawCardName = String(item.cardName || item.the || item.tenThe || '').trim();
+    const rawIsCashback = item.isCashback === true || String(item.isCashback).toLowerCase() === 'true';
+    const rawCatLower = String(item.category || item.danhMuc || item.phanLoai || '').toLowerCase();
+    const noteLowerForCard = note.toLowerCase();
+
+    const isCashback =
+      type === 'INCOME' &&
+      (rawIsCashback ||
+        rawCatLower.includes('hoàn tiền') ||
+        rawCatLower.includes('cashback') ||
+        noteLowerForCard.includes('cashback'));
+
+    const isExplicitCash =
+      rawPaymentMethod === 'CASH' ||
+      rawPaymentMethod === 'TIEN MAT' ||
+      rawPaymentMethod === 'TIEN_MAT';
+
+    const isCreditCardFlag =
+      !isExplicitCash &&
+      (rawPaymentMethod.includes('CREDIT') ||
+        rawPaymentMethod.includes('CARD') ||
+        rawPaymentMethod.includes('THE') ||
+        Boolean(rawCardName) ||
+        isCashback ||
+        Boolean(defaultCardId));
+
+    const activeCards = creditCards.filter((c) => c.isActive);
+    const fallbackCard =
+      (defaultCardId ? activeCards.find((c) => c.id === defaultCardId) || creditCards.find((c) => c.id === defaultCardId) : undefined) ||
+      (isCreditCardFlag && activeCards.length === 1 ? activeCards[0] : undefined);
+
+    const matchedCard = !isExplicitCash
+      ? findMatchingCreditCard(rawCardName, creditCards) ||
+        (isCreditCardFlag ? findMatchingCreditCard(note, creditCards) || fallbackCard : undefined)
+      : undefined;
+
+    // Giao dịch là thẻ tín dụng khi: không bị ép CASH, không gắn nợ vay, và có thẻ khớp hoặc đánh dấu CREDIT_CARD/Cashback
+    const useCreditCard =
+      !goalId &&
+      !isExplicitCash &&
+      ((type === 'EXPENSE' && (Boolean(matchedCard) || rawPaymentMethod.includes('CREDIT'))) || isCashback);
+
+    const paymentMethod: PaymentMethod = useCreditCard ? 'CREDIT_CARD' : 'CASH';
+    const cardId = useCreditCard ? matchedCard?.id : undefined;
+    const cardName = useCreditCard ? (matchedCard?.name || rawCardName || undefined) : undefined;
+
+    // Nhận diện khoản nghi là trả sao kê thẻ tín dụng trên sao kê ngân hàng (tạm bỏ chọn để tránh đếm trùng)
+    const isPotentialSettlement =
+      type === 'EXPENSE' &&
+      !useCreditCard &&
+      (item.isCardSettlement === true ||
+        String(item.isCardSettlement).toLowerCase() === 'true' ||
+        /thanh\s*toan\s*(du\s*no\s*)?the\s*tin\s*dung|tra\s*no\s*the|sao\s*ke\s*the|payment\s*thank\s*you/i.test(note));
+
+    // Map danh mục (nếu có gắn nợ thì ưu tiên danh mục Trả nợ ngân hàng; nếu hoàn tiền thẻ ưu tiên Hoàn tiền thẻ)
+    let matchedCategory: Category;
+    if (isCashback) {
+      const cashbackCat = categories.find((c) => c.id === 'cat_income_cashback');
+      matchedCategory = cashbackCat || findMatchingCategory(String(item.category || 'Hoàn tiền thẻ'), 'INCOME', categories);
+    } else {
+      const rawCatName = goalId
+        ? 'Trả nợ ngân hàng'
+        : String(item.category || item.danhMuc || item.phanLoai || note || '');
+      matchedCategory = findMatchingCategory(rawCatName, type, categories);
+    }
 
     validItems.push({
       id: `ai_tx_${Date.now()}_${index}`,
-      selected: true,
+      selected: !isPotentialSettlement,
       amount,
       type,
       categoryId: matchedCategory.id,
@@ -306,7 +408,12 @@ export function parseAITransactionsJson(
       note,
       goalId,
       goalName,
-      debtPaymentType
+      debtPaymentType,
+      paymentMethod,
+      cardId,
+      cardName,
+      isCashback: isCashback || undefined,
+      isPotentialSettlement: isPotentialSettlement || undefined
     });
   });
 
