@@ -220,6 +220,63 @@ export function findMatchingCreditCard(
 }
 
 /**
+ * Chuẩn hóa chuỗi tiếng Việt để so khớp tên thành viên (lowercase + bỏ dấu)
+ */
+function normalizeTextForMatch(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Ánh xạ tên người chi/nhận từ AI (có thể là "Chồng"/"Vợ" hoặc tên thật như "Quỳnh Như Đỗ") về vai trò chuẩn
+ */
+export function resolveMemberRole(
+  rawValue: string,
+  defaultRole: 'Chồng' | 'Vợ' = 'Chồng',
+  memberRoleMap?: Record<string, 'Chồng' | 'Vợ'>
+): 'Chồng' | 'Vợ' {
+  const trimmed = rawValue.trim();
+  if (!trimmed) return defaultRole;
+
+  const lower = trimmed.toLowerCase();
+  const normalized = normalizeTextForMatch(trimmed);
+
+  // 1. Đối chiếu theo tên thành viên thực tế trong tổ ấm (ưu tiên khớp chính xác rồi mới đến chuỗi con)
+  if (memberRoleMap) {
+    const entries = Object.entries(memberRoleMap)
+      .map(([name, role]) => ({
+        normalizedName: normalizeTextForMatch(name),
+        role
+      }))
+      .filter((entry) => entry.normalizedName.length >= 2);
+
+    const exact = entries.find((entry) => entry.normalizedName === normalized);
+    if (exact) return exact.role;
+
+    const partial = entries.find(
+      (entry) =>
+        normalized.includes(entry.normalizedName) || entry.normalizedName.includes(normalized)
+    );
+    if (partial) return partial.role;
+  }
+
+  // 2. Đối chiếu từ khóa vai trò chuẩn (có dấu & không dấu)
+  if (lower.includes('vợ') || /\b(vo|wife)\b/.test(normalized)) {
+    return 'Vợ';
+  }
+  if (lower.includes('chồng') || /\b(chong|husband)\b/.test(normalized)) {
+    return 'Chồng';
+  }
+
+  return defaultRole;
+}
+
+/**
  * Phân tích chuỗi JSON AI thành danh sách giao dịch Sổ cái
  */
 export function parseAITransactionsJson(
@@ -228,7 +285,8 @@ export function parseAITransactionsJson(
   debtGoals: FinancialGoal[] = [],
   defaultRole: 'Chồng' | 'Vợ' = 'Chồng',
   creditCards: CreditCard[] = [],
-  defaultCardId?: string | null
+  defaultCardId?: string | null,
+  memberRoleMap?: Record<string, 'Chồng' | 'Vợ'>
 ): ParseResult<ParsedTransactionItem> {
   const cleanJson = extractJsonFromText(rawInput);
   if (!cleanJson) {
@@ -278,14 +336,9 @@ export function parseAITransactionsJson(
     const date = normalizeDateString(String(item.date || item.ngay || ''));
     const note = String(item.note || item.ghiChu || item.noiDung || item.category || '').trim();
 
-    // Xác định người chi / nhận
+    // Xác định người chi / nhận (hỗ trợ cả "Chồng"/"Vợ" lẫn tên thật của thành viên)
     const rawPaidBy = String(item.paidBy || item.nguoiChi || item.nguoiNhan || '').trim();
-    let paidBy = defaultRole;
-    if (rawPaidBy.toLowerCase().includes('vợ') || rawPaidBy.toLowerCase().includes('vo')) {
-      paidBy = 'Vợ';
-    } else if (rawPaidBy.toLowerCase().includes('chồng') || rawPaidBy.toLowerCase().includes('chong')) {
-      paidBy = 'Chồng';
-    }
+    const paidBy = resolveMemberRole(rawPaidBy, defaultRole, memberRoleMap);
 
     // Nhận diện khoản nợ nếu có
     const rawGoalName = String(item.goalName || item.goal || item.khoanNo || '').trim();
@@ -438,7 +491,8 @@ export function parseAITransactionsJson(
 export function parseAIPendingExpensesJson(
   rawInput: string,
   categories: Category[],
-  defaultRole: 'Chồng' | 'Vợ' = 'Chồng'
+  defaultRole: 'Chồng' | 'Vợ' = 'Chồng',
+  memberRoleMap?: Record<string, 'Chồng' | 'Vợ'>
 ): ParseResult<ParsedPendingItem> {
   const cleanJson = extractJsonFromText(rawInput);
   if (!cleanJson) {
@@ -484,12 +538,7 @@ export function parseAIPendingExpensesJson(
     const note = String(item.note || item.ghiChu || item.noiDung || '').trim();
 
     const rawAssignedTo = String(item.assignedTo || item.paidBy || item.nguoiChi || '').trim();
-    let assignedTo = defaultRole;
-    if (rawAssignedTo.toLowerCase().includes('vợ') || rawAssignedTo.toLowerCase().includes('vo')) {
-      assignedTo = 'Vợ';
-    } else if (rawAssignedTo.toLowerCase().includes('chồng') || rawAssignedTo.toLowerCase().includes('chong')) {
-      assignedTo = 'Chồng';
-    }
+    const assignedTo = resolveMemberRole(rawAssignedTo, defaultRole, memberRoleMap);
 
     const rawCatName = String(item.category || item.danhMuc || name);
     const matchedCategory = findMatchingCategory(rawCatName, 'EXPENSE', categories);

@@ -104,6 +104,30 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     return ['Chồng', 'Vợ'];
   }, [activeHousehold]);
 
+  // Ánh xạ tên hiển thị của thành viên sang vai trò chuẩn ('Chồng' | 'Vợ')
+  const memberRoleMap = useMemo<Record<string, 'Chồng' | 'Vợ'>>(() => {
+    const map: Record<string, 'Chồng' | 'Vợ'> = {};
+    if (!activeHousehold?.memberNames) return map;
+
+    const entries = Object.entries(activeHousehold.memberNames).filter(([, name]) => Boolean(name?.trim()));
+    entries.forEach(([uid, name]) => {
+      const explicitRole = activeHousehold.memberRoles?.[uid];
+      if (explicitRole === 'Chồng' || explicitRole === 'Vợ') {
+        map[name] = explicitRole;
+        return;
+      }
+      if (firebaseUser?.uid && uid === firebaseUser.uid) {
+        map[name] = userRole;
+        return;
+      }
+      if (entries.length === 2 && firebaseUser?.uid && uid !== firebaseUser.uid) {
+        map[name] = userRole === 'Chồng' ? 'Vợ' : 'Chồng';
+      }
+    });
+
+    return map;
+  }, [activeHousehold, firebaseUser?.uid, userRole]);
+
   // Danh sách các khoản nợ của tổ ấm
   const debtGoals = useMemo(() => {
     return (financialGoals || []).filter((g) => g.type === 'DEBT_PAYOFF');
@@ -436,7 +460,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     }
 
     if (selectedPurpose === 'PENDING') {
-      const result = parseAIPendingExpensesJson(rawJsonInput, categories, userRole);
+      const result = parseAIPendingExpensesJson(rawJsonInput, categories, userRole, memberRoleMap);
       if (!result.success || result.items.length === 0) {
         setParseError(result.error || 'Không trích xuất được khoản chờ nào.');
         return;
@@ -452,7 +476,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         debtGoals,
         userRole,
         creditCards,
-        selectedDefaultCardId
+        selectedDefaultCardId,
+        memberRoleMap
       );
       if (!result.success || result.items.length === 0) {
         setParseError(result.error || 'Không trích xuất được giao dịch nào.');
