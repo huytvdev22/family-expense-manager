@@ -1,12 +1,13 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Check, Trash2, Calendar, Target, ChevronDown, Clock } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Check, Trash2, Calendar, Target, Clock } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { useToast } from './Toast';
 import { formatVND, getLocalDateString, formatDueDateBadge, formatDisplayDate } from '../utils/currency';
 import { playActionClick } from '../utils/audio';
-import { renderGoalIcon, renderCategoryIcon } from '../utils/categoryIcons';
+import { renderGoalIcon } from '../utils/categoryIcons';
 import { ConfirmPaidBottomSheet } from './ConfirmPaidBottomSheet';
 import { BottomSheet } from './BottomSheet';
+import { CategoryPicker } from './CategoryPicker';
 import type { PendingExpense, CategoryKey, DebtPaymentType } from '../types';
 
 interface EditPendingExpenseModalProps {
@@ -35,8 +36,6 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
 
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
-  const [isCategoryOpen, setIsCategoryOpen] = useState<boolean>(false);
-  const categoryDropdownRef = useRef<HTMLDivElement>(null);
 
   // Khởi tạo form khi pendingExpense thay đổi
   useEffect(() => {
@@ -47,7 +46,6 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
       setNote(pendingExpense.note || '');
       setSelectedGoalId(pendingExpense.goalId || null);
       setDebtPaymentType(pendingExpense.debtPaymentType || 'PRINCIPAL');
-      setIsCategoryOpen(false);
       setIsConfirmOpen(false);
     }
   }, [pendingExpense]);
@@ -57,24 +55,6 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
     const list = categories.filter((c) => !c.isArchived && (c.type || 'EXPENSE') === 'EXPENSE');
     return list.length > 0 ? list : categories;
   }, [categories]);
-
-  // Đóng dropdown khi click ra ngoài
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(event.target as Node)) {
-        setIsCategoryOpen(false);
-      }
-    };
-
-    if (isCategoryOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-    };
-  }, [isCategoryOpen]);
 
   // Danh mục đang chọn
   const selectedCategory = useMemo(() => {
@@ -226,60 +206,13 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
             />
           </div>
 
-          {/* Danh mục chi tiêu */}
-          <div className="relative" ref={categoryDropdownRef}>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Nhóm chi tiêu
-            </label>
-            <button
-              type="button"
-              onClick={() => setIsCategoryOpen(!isCategoryOpen)}
-              className={`w-full px-3.5 py-2.5 rounded-xl border bg-[#FAF9F6] text-xs flex items-center justify-between transition-all cursor-pointer ${
-                isCategoryOpen ? 'border-[#0F3D39] ring-2 ring-[#0F3D39]/20 bg-white' : 'border-[#E6E2DA]'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#E6E2DA]/80 bg-white shadow-2xs">
-                  {renderCategoryIcon(selectedCategory?.icon, "w-3.5 h-3.5", selectedCategory?.color || '#0F3D39')}
-                </span>
-                <span className="font-semibold text-[#1C1917] truncate">
-                  {selectedCategory?.name || 'Chọn danh mục'}
-                </span>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-[#78716C] transition-transform duration-200 shrink-0 ${
-                  isCategoryOpen ? 'rotate-180 text-[#0F3D39]' : ''
-                }`}
-              />
-            </button>
-
-            {isCategoryOpen && (
-              <div className="absolute top-full left-0 right-0 mt-1.5 max-h-52 overflow-y-auto bg-white border border-[#E6E2DA] rounded-2xl shadow-xl p-1.5 z-40 space-y-0.5 animate-in fade-in duration-150">
-                {expenseCategories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => {
-                      playActionClick();
-                      setSelectedCategoryId(cat.id);
-                      setIsCategoryOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                      selectedCategoryId === cat.id ? 'bg-[#E7EFEF] text-[#0F3D39] font-semibold' : 'text-[#1C1917] hover:bg-[#FAF9F6]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#E6E2DA]/80 bg-[#FAF9F6] shadow-2xs">
-                        {renderCategoryIcon(cat.icon, "w-3.5 h-3.5", cat.color || '#0F3D39')}
-                      </span>
-                      <span className="truncate">{cat.name}</span>
-                    </div>
-                    {selectedCategoryId === cat.id && <Check className="w-3.5 h-3.5 text-[#0F3D39] shrink-0" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Danh mục chi tiêu 1-chạm kèm nút (i) */}
+          <CategoryPicker
+            categories={expenseCategories}
+            selectedCategoryId={selectedCategoryId}
+            onSelect={setSelectedCategoryId}
+            label="Nhóm chi tiêu"
+          />
 
           {/* Gắn mục tiêu Tự do Tài chính nếu có */}
           {matchingGoals.length > 0 && (

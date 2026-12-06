@@ -5,8 +5,9 @@ import { useToast } from './Toast';
 import { formatVND, getLocalDateString, formatDisplayDate } from '../utils/currency';
 import { playActionClick } from '../utils/audio';
 import { triggerHaptic } from '../utils/haptics';
-import { renderGoalIcon, renderCategoryIcon } from '../utils/categoryIcons';
+import { renderGoalIcon } from '../utils/categoryIcons';
 import { BottomSheet } from './BottomSheet';
+import { CategoryPicker } from './CategoryPicker';
 import type { Transaction, CategoryKey, DebtPaymentType } from '../types';
 
 interface EditTransactionModalProps {
@@ -39,8 +40,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [settledBy, setSettledBy] = useState<'Chồng' | 'Vợ'>('Chồng');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
-  const [isCategoryOpen, setIsCategoryOpen] = useState<boolean>(false);
-  const categoryDropdownRef = useRef<HTMLDivElement>(null);
 
   // Lưu vết danh mục và mục tiêu riêng biệt cho Khoản chi vs Thu nhập để không bị mất khi chuyển tab
   const lastExpenseCatId = useRef<string>('');
@@ -63,7 +62,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       setIsSettled(Boolean(transaction.isSettled));
       setSettledAt(transaction.settledAt || getLocalDateString());
       setSettledBy(transaction.settledBy || (transaction.paidBy as 'Chồng' | 'Vợ') || 'Chồng');
-      setIsCategoryOpen(false);
       userUnlinkedGoal.current = !transaction.goalId;
 
       if (isExpense) {
@@ -89,7 +87,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
     playActionClick();
     triggerHaptic(10);
     setTxType(newType);
-    setIsCategoryOpen(false);
 
     if (newType === 'EXPENSE') {
       const expenseList = categories.filter((c) => (!c.isArchived || c.id === transaction?.categoryId) && (c.type || 'EXPENSE') === 'EXPENSE');
@@ -112,12 +109,9 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
     }
   };
 
-  // Chọn danh mục từ droplist
+  // Chọn danh mục
   const handleSelectCategory = (catId: string) => {
-    playActionClick();
-    triggerHaptic(10);
     setSelectedCategoryId(catId);
-    setIsCategoryOpen(false);
     userUnlinkedGoal.current = false;
 
     if (txType === 'EXPENSE') {
@@ -134,31 +128,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       const match = currentCategories.find((c) => c.id === preferredId);
       setSelectedCategoryId(match ? match.id : currentCategories[0].id);
     }
-    setIsCategoryOpen(false);
   }, [txType, currentCategories, selectedCategoryId]);
-
-  // Đóng dropdown khi bấm ra ngoài
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent | TouchEvent) => {
-      if (categoryDropdownRef.current && !categoryDropdownRef.current.contains(event.target as Node)) {
-        setIsCategoryOpen(false);
-      }
-    };
-
-    if (isCategoryOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('touchstart', handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
-      document.removeEventListener('touchstart', handleClickOutside);
-    };
-  }, [isCategoryOpen]);
-
-  // Lấy danh mục được chọn hiện tại
-  const selectedCategory = useMemo(() => {
-    return categories.find((c) => c.id === selectedCategoryId) || currentCategories[0];
-  }, [categories, selectedCategoryId, currentCategories]);
 
   // Xác định mục tiêu liên quan dựa trên danh mục được chọn (Trả nợ hoặc Tích lũy)
   const matchingGoals = useMemo(() => {
@@ -441,68 +411,14 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             />
           </div>
 
-          {/* Chọn danh mục dạng droplist */}
-          <div className="relative" ref={categoryDropdownRef}>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Danh mục {txType === 'EXPENSE' ? 'chi tiêu' : 'thu nhập'}
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                playActionClick();
-                triggerHaptic(5);
-                setIsCategoryOpen((prev) => !prev);
-              }}
-              className={`w-full px-3.5 py-2.5 rounded-xl border bg-[#FAF9F6] text-xs flex items-center justify-between transition-all cursor-pointer ${
-                isCategoryOpen
-                  ? 'border-[#0F3D39] ring-2 ring-[#0F3D39]/20 bg-white'
-                  : 'border-[#E6E2DA] hover:border-[#0F3D39]/50'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#E6E2DA]/80 bg-white shadow-2xs">
-                  {renderCategoryIcon(selectedCategory?.icon, "w-3.5 h-3.5", selectedCategory?.color || (txType === 'INCOME' ? '#10B981' : '#0F3D39'))}
-                </span>
-                <span className="font-semibold text-[#1C1917] truncate">
-                  {selectedCategory?.name || 'Chọn danh mục'}
-                </span>
-              </div>
-              <ChevronDown
-                className={`w-4 h-4 text-[#78716C] transition-transform duration-200 shrink-0 ${
-                  isCategoryOpen ? 'rotate-180 text-[#0F3D39]' : ''
-                }`}
-              />
-            </button>
-
-            {/* Menu thả xuống */}
-            {isCategoryOpen && (
-              <div className="absolute top-full left-0 right-0 mt-1.5 max-h-52 overflow-y-auto bg-white border border-[#E6E2DA] rounded-2xl shadow-xl p-1.5 z-40 space-y-0.5 animate-in fade-in slide-in-from-top-1 duration-150">
-                {currentCategories.map((cat) => {
-                  const isSelected = selectedCategoryId === cat.id;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => handleSelectCategory(cat.id)}
-                      className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#E7EFEF] text-[#0F3D39] font-semibold'
-                          : 'text-[#1C1917] hover:bg-[#FAF9F6]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#E6E2DA]/80 bg-[#FAF9F6] shadow-2xs">
-                          {renderCategoryIcon(cat.icon, "w-3.5 h-3.5", cat.color || (txType === 'INCOME' ? '#10B981' : '#0F3D39'))}
-                        </span>
-                        <span className="truncate">{cat.name}</span>
-                      </div>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-[#0F3D39] shrink-0" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Chọn danh mục nhanh 1-chạm kèm nút chú thích (i) */}
+          <CategoryPicker
+            categories={currentCategories}
+            selectedCategoryId={selectedCategoryId}
+            onSelect={handleSelectCategory}
+            label={txType === 'EXPENSE' ? 'Danh mục chi tiêu' : 'Danh mục thu nhập'}
+            accentType={txType}
+          />
 
           {/* Phân loại khoản trả nợ ngân hàng: Trả nợ gốc vs Trả tiền lãi (Luôn hiển thị khi là khoản nợ) */}
           {isDebtExpense && (
