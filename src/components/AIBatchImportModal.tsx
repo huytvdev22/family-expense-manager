@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Sparkles,
   Copy,
@@ -39,6 +39,12 @@ import {
   parseAITransactionsJson,
   parseAIPendingExpensesJson
 } from '../utils/jsonTransactionParser';
+import {
+  clearAIBatchDraft,
+  hasMeaningfulAIBatchDraft,
+  loadAIBatchDraft,
+  saveAIBatchDraft
+} from '../utils/aiDraftStorage';
 import type { Category, DebtPaymentType, Transaction } from '../types';
 
 interface AIBatchImportModalProps {
@@ -86,6 +92,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
   const [parsedTransactions, setParsedTransactions] = useState<ParsedTransactionItem[]>([]);
   const [parsedPendingItems, setParsedPendingItems] = useState<ParsedPendingItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isRestoredDraft, setIsRestoredDraft] = useState<boolean>(false);
+  const isDraftHydratedRef = useRef<boolean>(false);
 
   // Lấy danh sách tên thành viên trong tổ ấm
   const memberNames = useMemo(() => {
@@ -114,23 +122,90 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     });
   }, [selectedPurpose, categories, debtGoals, activeCreditCards, selectedDefaultCardId, memberNames, userRole]);
 
-  // Reset form khi mở modal
+  const resetModalStateToDefault = () => {
+    setActiveTab('PROMPT');
+    setSelectedPurpose(initialPurpose);
+    setSelectedDefaultCardId(
+      initialPurpose === 'CREDIT_CARD' ? activeCreditCards[0]?.id || null : null
+    );
+    setRawJsonInput('');
+    setParseError(null);
+    setIsReviewMode(false);
+    setParsedTransactions([]);
+    setParsedPendingItems([]);
+    setIsSubmitting(false);
+    setCopiedPrompt(false);
+    setIsRestoredDraft(false);
+  };
+
+  // Khôi phục bản nháp (nếu có) hoặc reset form khi mở modal
   useEffect(() => {
-    if (isOpen) {
-      setActiveTab('PROMPT');
-      setSelectedPurpose(initialPurpose);
-      setSelectedDefaultCardId(
-        initialPurpose === 'CREDIT_CARD' ? activeCreditCards[0]?.id || null : null
-      );
-      setRawJsonInput('');
+    if (!isOpen) {
+      isDraftHydratedRef.current = false;
+      return;
+    }
+
+    const savedDraft = loadAIBatchDraft(activeHousehold?.id);
+    if (savedDraft) {
+      setActiveTab(savedDraft.activeTab);
+      setSelectedPurpose(savedDraft.selectedPurpose);
+      setSelectedDefaultCardId(savedDraft.selectedDefaultCardId);
+      setRawJsonInput(savedDraft.rawJsonInput);
+      setIsReviewMode(savedDraft.isReviewMode);
+      setParsedTransactions(savedDraft.parsedTransactions);
+      setParsedPendingItems(savedDraft.parsedPendingItems);
       setParseError(null);
-      setIsReviewMode(false);
-      setParsedTransactions([]);
-      setParsedPendingItems([]);
       setIsSubmitting(false);
       setCopiedPrompt(false);
+      setIsRestoredDraft(true);
+    } else {
+      resetModalStateToDefault();
     }
-  }, [isOpen, initialPurpose]);
+
+    isDraftHydratedRef.current = true;
+  }, [isOpen, initialPurpose, activeHousehold?.id]);
+
+  // Tự động lưu nháp khi dữ liệu thay đổi để không bị mất khi chuyển app ngân hàng
+  useEffect(() => {
+    if (!isOpen || !isDraftHydratedRef.current) return;
+    saveAIBatchDraft(activeHousehold?.id, {
+      activeTab,
+      selectedPurpose,
+      selectedDefaultCardId,
+      rawJsonInput,
+      isReviewMode,
+      parsedTransactions,
+      parsedPendingItems
+    });
+  }, [
+    isOpen,
+    activeHousehold?.id,
+    activeTab,
+    selectedPurpose,
+    selectedDefaultCardId,
+    rawJsonInput,
+    isReviewMode,
+    parsedTransactions,
+    parsedPendingItems
+  ]);
+
+  const hasDraftContent = useMemo(
+    () =>
+      hasMeaningfulAIBatchDraft({
+        rawJsonInput,
+        parsedTransactions,
+        parsedPendingItems
+      }),
+    [rawJsonInput, parsedTransactions, parsedPendingItems]
+  );
+
+  const handleClearDraft = () => {
+    playActionClick();
+    triggerHaptic(8);
+    clearAIBatchDraft(activeHousehold?.id);
+    resetModalStateToDefault();
+    showToast('Đã xóa bản nháp nhập nhanh AI.', 'info');
+  };
 
   // Helper copy đồng bộ + fallback execCommand để hoạt động ổn định cả khi mở link trên iOS/Android
   const copyTextSafely = async (text: string): Promise<boolean> => {
@@ -521,6 +596,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         }));
 
         await logBatchPendingExpenses(payload);
+        clearAIBatchDraft(activeHousehold?.id);
         playSuccessChime();
         onClose();
       } catch (err) {
@@ -587,6 +663,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         });
 
         await logBatchTransactions(payload);
+        clearAIBatchDraft(activeHousehold?.id);
         playSuccessChime();
         onClose();
       } catch (err) {
@@ -617,6 +694,20 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         <div className="w-10 h-10 rounded-2xl bg-[#0F3D39] text-[#FAF9F6] flex items-center justify-center shadow-xs">
           <Sparkles className="w-5 h-5 text-[#FEF3C7] stroke-[2.2]" />
         </div>
+      }
+      headerRight={
+        hasDraftContent ? (
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={handleClearDraft}
+            className="px-2.5 py-1.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] hover:bg-[#FEF2F2] hover:border-[#FECACA] text-[#78716C] hover:text-[#B91C1C] text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            title="Xóa bản nháp đang lưu và làm mới"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Xóa nháp</span>
+          </button>
+        ) : undefined
       }
       maxHeight="max-h-[92dvh] sm:max-h-[88vh]"
       bodyClassName="p-0 flex flex-col"
@@ -698,6 +789,22 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
       }
     >
       <div className="flex-1 flex flex-col min-h-0">
+        {isRestoredDraft && hasDraftContent && (
+          <div className="px-3 py-2 bg-[#FEF3C7]/60 border-b border-[#FDE68A] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#92400E]">
+              <Info className="w-3.5 h-3.5 shrink-0 text-[#B45309]" />
+              <span>Đã khôi phục bản nháp đang làm dở (tự động lưu).</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsRestoredDraft(false)}
+              className="text-[11px] font-semibold text-[#92400E] hover:underline shrink-0 cursor-pointer"
+            >
+              Ẩn
+            </button>
+          </div>
+        )}
+
         {/* THANH ĐIỀU HƯỚNG 2 TAB NẾU CHƯA Ở REVIEW MODE */}
         {!isReviewMode && (
           <div className="p-3 bg-[#FAF9F6] border-b border-[#E6E2DA] shrink-0">

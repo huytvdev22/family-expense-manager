@@ -8,12 +8,27 @@ import type { Transaction } from '../types';
 import { useToast } from './Toast';
 import { EditTransactionModal } from './EditTransactionModal';
 import { AIBatchImportModal } from './AIBatchImportModal';
+import { AI_DRAFT_CHANGED_EVENT, loadAIBatchDraft } from '../utils/aiDraftStorage';
 
 export const TransactionList: React.FC = () => {
-  const { transactions, removeTransaction, compactCurrency, defaultCollapseDays } = useApp();
+  const { transactions, removeTransaction, compactCurrency, defaultCollapseDays, activeHousehold } = useApp();
   const { showToast } = useToast();
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [isAIModalOpen, setIsAIModalOpen] = useState<boolean>(false);
+  const [hasAIDraft, setHasAIDraft] = useState<boolean>(() => Boolean(loadAIBatchDraft(activeHousehold?.id)));
+
+  useEffect(() => {
+    const syncDraftStatus = () => {
+      setHasAIDraft(Boolean(loadAIBatchDraft(activeHousehold?.id)));
+    };
+    syncDraftStatus();
+    window.addEventListener(AI_DRAFT_CHANGED_EVENT, syncDraftStatus);
+    window.addEventListener('storage', syncDraftStatus);
+    return () => {
+      window.removeEventListener(AI_DRAFT_CHANGED_EVENT, syncDraftStatus);
+      window.removeEventListener('storage', syncDraftStatus);
+    };
+  }, [activeHousehold?.id]);
 
   // Lưu danh sách các ngày đang bị thu gọn (date: "YYYY-MM-DD")
   const [collapsedDates, setCollapsedDates] = useState<Set<string>>(new Set());
@@ -121,6 +136,11 @@ export const TransactionList: React.FC = () => {
             >
               <Sparkles className="w-3.5 h-3.5 text-[#FEF3C7]" />
               <span>Nhập nhanh từ AI</span>
+              {hasAIDraft && (
+                <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[9px] font-bold leading-none">
+                  Nháp
+                </span>
+              )}
             </button>
           </div>
         </section>
@@ -155,6 +175,11 @@ export const TransactionList: React.FC = () => {
           >
             <Sparkles className="w-3 h-3 text-[#B45309]" />
             <span>Nhập từ AI</span>
+            {hasAIDraft && (
+              <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] border border-[#F59E0B]/30 text-[9px] font-bold leading-none">
+                Nháp
+              </span>
+            )}
           </button>
 
           {groupedTransactions.length > 0 && (
