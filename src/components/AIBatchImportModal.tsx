@@ -734,7 +734,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
           </button>
         ) : undefined
       }
-      maxHeight="max-h-[92dvh] sm:max-h-[88vh]"
+      maxWidth="sm:max-w-2xl lg:max-w-4xl"
+      maxHeight="max-h-[92dvh] sm:max-h-[90vh]"
       bodyClassName="p-0 flex flex-col"
       footer={
         isReviewMode ? (

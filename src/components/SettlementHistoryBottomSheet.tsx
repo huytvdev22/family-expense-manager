@@ -134,7 +134,8 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
           <History className="w-4 h-4 stroke-[2.5]" />
         </div>
       }
-      maxHeight="max-h-[92dvh] sm:max-h-[85vh]"
+      maxWidth="sm:max-w-2xl lg:max-w-3xl"
+      maxHeight="max-h-[92dvh] sm:max-h-[90vh]"
     >
       <div className="space-y-4 pb-6">
         {/* Banner Thống kê Tổng Cashback & Nút Ghi nhận Hoàn tiền thẻ */}

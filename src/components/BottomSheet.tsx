@@ -24,7 +24,9 @@ export interface BottomSheetProps {
   children: React.ReactNode;
   /** Vùng chân cố định (nút hành động Xác nhận / Lưu / Đóng...) */
   footer?: React.ReactNode;
-  /** Chiều cao tối đa (mặc định: 'max-h-[92dvh] sm:max-h-[88vh]') */
+  /** Chiều rộng tối đa trên tablet/desktop (mặc định: 'sm:max-w-xl md:max-w-2xl') */
+  maxWidth?: string;
+  /** Chiều cao tối đa (mặc định: 'max-h-[92dvh] sm:max-h-[90vh]') */
   maxHeight?: string;
   /** Hiển thị nút đóng X (mặc định: true) */
   showCloseButton?: boolean;
@@ -60,7 +62,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   customHeader,
   children,
   footer,
-  maxHeight = 'max-h-[92dvh] sm:max-h-[88vh]',
+  maxWidth = 'sm:max-w-xl md:max-w-2xl',
+  maxHeight = 'max-h-[92dvh] sm:max-h-[90vh]',
   showCloseButton = true,
   showDragHandle = true,
   preventCloseOnBackdrop = false,
@@ -104,13 +107,13 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       />
 
       {/* 2. Container căn chỉnh đáy trên Mobile, căn giữa trên Desktop */}
-      <div className={`fixed inset-x-0 bottom-0 ${zIndex} flex flex-col justify-end pointer-events-none sm:inset-0 sm:items-center sm:justify-center sm:p-4`}>
+      <div className={`fixed inset-x-0 bottom-0 ${zIndex} flex flex-col justify-end pointer-events-none sm:inset-0 sm:items-center sm:justify-center sm:p-6`}>
         {/* 3. Panel Bottom Sheet Card màu trắng - Bám sát đáy tuyệt đối */}
         <div
           role="dialog"
           aria-modal="true"
           style={sheetStyle}
-          className={`pointer-events-auto bg-white border-t border-x border-[#E6E2DA] sm:border rounded-t-3xl sm:rounded-3xl w-full max-w-lg shadow-2xl flex flex-col overflow-hidden pb-safe ${maxHeight} ${panelClassName}`}
+          className={`pointer-events-auto bg-white border-t border-x border-[#E6E2DA] sm:border rounded-t-3xl sm:rounded-3xl w-full ${maxWidth} shadow-2xl flex flex-col overflow-hidden pb-safe ${maxHeight} ${panelClassName}`}
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header có hỗ trợ cử chỉ vuốt xuống (Swipe to dismiss) */}

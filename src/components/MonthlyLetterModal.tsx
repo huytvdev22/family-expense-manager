@@ -89,7 +89,8 @@ export const MonthlyLetterModal: React.FC<MonthlyLetterModalProps> = ({ isOpen, 
         title={`Bức Thư ${formatYearMonthLabel(currentYearMonth)}`}
         subtitle={`Bản tin tổ ấm & tài chính • ${activeHousehold?.name || 'Tổ Ấm'}`}
         icon={<MailOpen className="w-4 h-4 text-[#B45309]" />}
-        maxHeight="max-h-[94dvh] sm:max-h-[88vh]"
+        maxWidth="sm:max-w-2xl lg:max-w-3xl"
+        maxHeight="max-h-[94dvh] sm:max-h-[90vh]"
         bodyClassName="p-4 sm:p-6 space-y-4 bg-[#FAF9F6]"
         footer={
           <div className="flex items-center justify-between text-xs text-[#78716C] w-full">

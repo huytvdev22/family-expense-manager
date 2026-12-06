@@ -76,7 +76,8 @@ export const SpendingHistoryModal: React.FC<SpendingHistoryModalProps> = ({
           {icon}
         </div>
       }
-      maxHeight="max-h-[90dvh] sm:max-h-[85vh]"
+      maxWidth="sm:max-w-2xl lg:max-w-3xl"
+      maxHeight="max-h-[90dvh] sm:max-h-[90vh]"
       bodyClassName="p-0"
       footer={
         <div className="p-3 sm:p-4">

@@ -339,7 +339,8 @@ export const SendReportEmailModal: React.FC<SendReportEmailModalProps> = ({
       title="Gửi Báo Cáo Tài Chính Qua Email"
       subtitle={`${formatYearMonthLabel(reportData?.yearMonth)} • ${reportData?.householdName || 'Tổ Ấm'}`}
       icon={<Mail className="w-4 h-4" />}
-      maxHeight="max-h-[94dvh] sm:max-h-[88vh]"
+      maxWidth="sm:max-w-2xl lg:max-w-3xl"
+      maxHeight="max-h-[94dvh] sm:max-h-[90vh]"
       bodyClassName="p-4 sm:p-5 space-y-4 text-xs bg-[#FAF9F6]"
       headerRight={
         <button

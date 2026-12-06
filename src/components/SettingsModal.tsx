@@ -187,7 +187,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         </button>
       }
       showCloseButton={false}
-      maxHeight="max-h-[92dvh] sm:max-h-[88vh]"
+      maxWidth="sm:max-w-2xl lg:max-w-3xl"
+      maxHeight="max-h-[92dvh] sm:max-h-[90vh]"
       bodyClassName="p-4 sm:p-5 space-y-4"
     >
           {/* =========================================================================

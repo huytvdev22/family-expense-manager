@@ -29,6 +29,7 @@ export const NumpadBottomSheet: React.FC<NumpadBottomSheetProps> = ({ isOpen, on
           ₫
         </div>
       }
+      maxWidth="sm:max-w-lg"
       maxHeight="max-h-[94dvh]"
       panelClassName="bg-[#FAF9F6]"
       bodyClassName="p-2.5 sm:p-3 pb-4"

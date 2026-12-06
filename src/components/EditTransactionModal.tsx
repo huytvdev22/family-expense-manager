@@ -379,24 +379,50 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             </button>
           </div>
 
-          {/* Nhập số tiền */}
-          <div>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Số tiền (VNĐ)
-            </label>
-            <div className="relative">
-              <input
-                type="number"
-                min="1"
-                step="any"
-                value={amountStr}
-                onChange={(e) => setAmountStr(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] font-mono text-lg font-bold text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#0F3D39]/20 focus:border-[#0F3D39]"
-                placeholder="Nhập số tiền..."
-                required
-              />
-              <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-medium text-[#78716C]">
-                {formatVND(Number(amountStr) || 0)}
+          {/* Số tiền & Ngày ghi nhận (2 cột trên desktop) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block text-xs font-medium text-[#78716C] mb-1.5">
+                Số tiền (VNĐ)
+              </label>
+              <div className="relative">
+                <input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={amountStr}
+                  onChange={(e) => setAmountStr(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] font-mono text-lg font-bold text-[#1C1917] focus:outline-none focus:ring-2 focus:ring-[#0F3D39]/20 focus:border-[#0F3D39]"
+                  placeholder="Nhập số tiền..."
+                  required
+                />
+                <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-mono font-medium text-[#78716C]">
+                  {formatVND(Number(amountStr) || 0)}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-[#78716C] mb-1.5">
+                Ngày ghi nhận
+              </label>
+              <div className="relative w-full min-w-0 flex items-center justify-between px-3.5 py-3 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs font-mono text-[#1C1917] shadow-2xs hover:border-[#0F3D39] transition-colors">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Calendar className="w-4 h-4 text-[#0F3D39] shrink-0" />
+                  <span className="font-bold text-[#1C1917] tabular-nums tracking-tight">
+                    {formatDisplayDate(date)}
+                  </span>
+                </div>
+                <span className="text-[10px] text-[#A8A29E] font-sans shrink-0">
+                  Đổi ngày ▾
+                </span>
+                <input
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                  required
+                />
               </div>
             </div>
           </div>
@@ -822,31 +848,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
               )}
             </div>
           )}
-
-          {/* Ngày giao dịch */}
-          <div>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Ngày ghi nhận
-            </label>
-            <div className="relative w-full min-w-0 flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs font-mono text-[#1C1917] shadow-2xs hover:border-[#0F3D39] transition-colors">
-              <div className="flex items-center gap-2 min-w-0">
-                <Calendar className="w-4 h-4 text-[#0F3D39] shrink-0" />
-                <span className="font-bold text-[#1C1917] tabular-nums tracking-tight">
-                  {formatDisplayDate(date)}
-                </span>
-              </div>
-              <span className="text-[10px] text-[#A8A29E] font-sans shrink-0">
-                Đổi ngày ▾
-              </span>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
-                required
-              />
-            </div>
-          </div>
 
           {/* Ghi chú */}
           <div>
