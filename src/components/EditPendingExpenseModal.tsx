@@ -212,6 +212,20 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
             </div>
           </div>
 
+          {/* Ghi chú (ngay sau Số tiền) */}
+          <div>
+            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
+              Ghi chú / Tên hóa đơn
+            </label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="VD: Hóa đơn tiền điện EVN, Học phí..."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#0F3D39]"
+            />
+          </div>
+
           {/* Danh mục chi tiêu */}
           <div className="relative" ref={categoryDropdownRef}>
             <label className="block text-xs font-medium text-[#78716C] mb-1.5">
@@ -390,20 +404,6 @@ export const EditPendingExpenseModal: React.FC<EditPendingExpenseModalProps> = (
                 required
               />
             </div>
-          </div>
-
-          {/* Ghi chú */}
-          <div>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Ghi chú / Tên hóa đơn
-            </label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="VD: Hóa đơn tiền điện EVN, Học phí..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:border-[#0F3D39]"
-            />
           </div>
 
           {/* Thanh công cụ hành động */}

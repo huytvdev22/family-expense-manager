@@ -586,6 +586,25 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
         )}
       </div>
 
+      {/* 1.1. Ô Ghi chú thêm (ngay sau Số tiền, trước Danh mục) */}
+      <div className="relative flex items-center">
+        <input
+          type="text"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder={
+            isPending
+              ? 'Tên hóa đơn hoặc khoản cần chi (Điện nước, tiền nhà, học phí...)'
+              : txType === 'EXPENSE'
+              ? 'Ghi chú chi tiết (Mua gì, ở đâu...)'
+              : 'Nguồn thu (Lương, thưởng...)'
+          }
+          className={`w-full h-10 bg-[#FAF9F6] border border-[#E6E2DA] rounded-2xl px-3.5 text-xs text-[#1C1917] placeholder:text-[#A8A29E] outline-hidden ${
+            isPending ? 'focus:border-[#B45309]' : 'focus:border-[#0F3D39]'
+          }`}
+        />
+      </div>
+
       {/* 2. Dải gợi ý Quick Tags 1-chạm */}
       <QuickTags
         onSelectTag={handleSelectQuickTag}
@@ -729,19 +748,8 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
           </div>
         )}
 
-        {isPending ? (
-          /* Khi là Khoản chờ: không cần chọn ai trả, ô ghi chú full width */
-          <div className="relative flex items-center">
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="Tên hóa đơn hoặc khoản cần chi (Điện nước, tiền nhà, học phí...)"
-              className="w-full h-10 bg-[#FAF9F6] border border-[#E6E2DA] rounded-2xl px-3.5 text-xs text-[#1C1917] placeholder:text-[#A8A29E] outline-hidden focus:border-[#B45309]"
-            />
-          </div>
-        ) : (
-          /* Khi là Khoản chi / Thu nhập thông thường: chọn Ngày giao dịch, Người chi / nhận và ô ghi chú */
+        {!isPending && (
+          /* Khi là Khoản chi / Thu nhập thông thường: chọn Ngày giao dịch và Người chi / nhận */
           <div className="space-y-2">
             {/* Thanh chọn Ngày giao dịch 1-Chạm (Hôm nay / Hôm qua / Hôm kia / Lịch tùy chọn) */}
             <div className="flex items-center justify-between gap-1.5 bg-[#FAF9F6] border border-[#E6E2DA] rounded-2xl p-1.5 shadow-2xs min-w-0">
@@ -805,50 +813,38 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
               </div>
             </div>
 
-            {/* Chọn Người chi / nhận và ô ghi chú */}
-            <div className="grid grid-cols-2 gap-2">
-              <div className="bg-[#F5F3EF] border border-[#E6E2DA] rounded-2xl p-1 flex items-center shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playActionClick();
-                    triggerHaptic(10);
-                    setPaidBy('Chồng');
-                  }}
-                  className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all tactile-btn ${
-                    paidBy === 'Chồng'
-                      ? 'bg-[#0F3D39] text-white shadow-2xs font-bold'
-                      : 'text-[#78716C] hover:text-[#1C1917]'
-                  }`}
-                >
-                  {txType === 'EXPENSE' ? 'Chồng chi' : 'Chồng nhận'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playActionClick();
-                    triggerHaptic(10);
-                    setPaidBy('Vợ');
-                  }}
-                  className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all tactile-btn ${
-                    paidBy === 'Vợ'
-                      ? 'bg-[#B45309] text-white shadow-2xs font-bold'
-                      : 'text-[#78716C] hover:text-[#1C1917]'
-                  }`}
-                >
-                  {txType === 'EXPENSE' ? 'Vợ chi' : 'Vợ nhận'}
-                </button>
-              </div>
-
-              <div className="relative flex items-center">
-                <input
-                  type="text"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder={txType === 'EXPENSE' ? 'Ghi chú chi tiết...' : 'Nguồn thu (Lương, thưởng...)'}
-                  className="w-full h-full bg-[#FAF9F6] border border-[#E6E2DA] rounded-2xl px-3.5 py-2 text-xs text-[#1C1917] placeholder:text-[#A8A29E] outline-hidden focus:border-[#0F3D39]"
-                />
-              </div>
+            {/* Chọn Người chi / nhận */}
+            <div className="bg-[#F5F3EF] border border-[#E6E2DA] rounded-2xl p-1 flex items-center shadow-2xs">
+              <button
+                type="button"
+                onClick={() => {
+                  playActionClick();
+                  triggerHaptic(10);
+                  setPaidBy('Chồng');
+                }}
+                className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all tactile-btn ${
+                  paidBy === 'Chồng'
+                    ? 'bg-[#0F3D39] text-white shadow-2xs font-bold'
+                    : 'text-[#78716C] hover:text-[#1C1917]'
+                }`}
+              >
+                {txType === 'EXPENSE' ? 'Chồng chi' : 'Chồng nhận'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playActionClick();
+                  triggerHaptic(10);
+                  setPaidBy('Vợ');
+                }}
+                className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all tactile-btn ${
+                  paidBy === 'Vợ'
+                    ? 'bg-[#B45309] text-white shadow-2xs font-bold'
+                    : 'text-[#78716C] hover:text-[#1C1917]'
+                }`}
+              >
+                {txType === 'EXPENSE' ? 'Vợ chi' : 'Vợ nhận'}
+              </button>
             </div>
           </div>
         )}

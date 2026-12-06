@@ -427,6 +427,20 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             </div>
           </div>
 
+          {/* Ghi chú thêm (ngay sau Số tiền) */}
+          <div>
+            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
+              Ghi chú thêm
+            </label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="VD: Cà phê sáng, Đi siêu thị..."
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:ring-2 focus:ring-[#0F3D39]/20 focus:border-[#0F3D39]"
+            />
+          </div>
+
           {/* Chọn danh mục dạng droplist */}
           <div className="relative" ref={categoryDropdownRef}>
             <label className="block text-xs font-medium text-[#78716C] mb-1.5">
@@ -849,21 +863,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
             </div>
           )}
 
-          {/* Ghi chú */}
-          <div>
-            <label className="block text-xs font-medium text-[#78716C] mb-1.5">
-              Ghi chú thêm
-            </label>
-            <input
-              type="text"
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="VD: Cà phê sáng, Đi siêu thị..."
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs text-[#1C1917] placeholder:text-[#A8A29E] focus:outline-none focus:ring-2 focus:ring-[#0F3D39]/20 focus:border-[#0F3D39]"
-            />
-          </div>
-
-          {/* Các nút hành động */}
+          {/* Nút hành động */}
           <div className="pt-3 border-t border-[#F5F3EF] flex items-center justify-between gap-3">
             <button
               type="button"
