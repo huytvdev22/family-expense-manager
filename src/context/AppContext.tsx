@@ -68,12 +68,7 @@ import {
   DEFAULT_INCOME_QUICK_TAGS
 } from '../services/mockData';
 import type { Household, Category, Transaction, MonthlySummary, UserProfile, FinancialGoal, QuickTagItem, PendingExpense, CreditCard, UnsettledCardGroup, SettlementBatch, NumpadPrefillConfig } from '../types';
-import { getCurrentYearMonth, getLocalDateString, getLocalYearMonthString, formatVND } from '../utils/currency';
-import {
-  buildUnsettledCardGroups,
-  buildSettlementBatches,
-  computeCardCashbackStats
-} from '../utils/creditCardBilling';
+import { getCurrentYearMonth, getLocalDateString, getLocalYearMonthString, formatVND, calculateCardNextDueDate, getCardBillingCycleInfo, classifyCardTransaction, formatTxMonth } from '../utils/currency';
 import { isSoundEnabled, setSoundEnabled, playSuccessChime, playActionClick } from '../utils/audio';
 import { triggerHaptic } from '../utils/haptics';
 import { useToast } from '../components/Toast';
@@ -187,14 +182,14 @@ interface AppContextType {
   addCreditCard: (card: Omit<CreditCard, 'id' | 'createdAt' | 'updatedAt' | 'householdId'>) => Promise<string>;
   editCreditCard: (id: string, updates: Partial<CreditCard>) => Promise<void>;
   removeCreditCard: (id: string) => Promise<void>;
-  settleCard: (cardId: string, paidBy: 'Chồng' | 'Vợ', mode?: 'STATEMENT_ONLY' | 'ALL', date?: string, extraCashbackAmount?: number, appliedCashbackTxIds?: string[]) => Promise<void>;
+  settleCard: (cardId: string, paidBy: 'Chồng' | 'Vợ', mode?: 'STATEMENT_ONLY' | 'ALL', date?: string, cashbackAmount?: number) => Promise<void>;
   
   // Lịch sử quyết toán thẻ tín dụng, Ngày quyết toán & Hoàn tiền (Cashback)
   settlementBatches: SettlementBatch[];
   cashbackTransactions: Transaction[];
   cardCashbackByCardId: Record<string, number>;
   totalCardCashback: number;
-  recordCardCashback: (cardId: string, amount: number, receivedBy: 'Chồng' | 'Vợ', date?: string, note?: string, applyToCardBalance?: boolean) => Promise<void>;
+  recordCardCashback: (cardId: string, amount: number, receivedBy: 'Chồng' | 'Vợ', date?: string, note?: string) => Promise<void>;
   undoSettlement: (batch: SettlementBatch) => Promise<void>;
   undoSingleSettlement: (txId: string) => Promise<void>;
   updateSettlementInfo: (txId: string, settledAt: string, settledBy: 'Chồng' | 'Vợ') => Promise<void>;
@@ -763,47 +758,160 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return creditCards.filter((c) => c.isActive);
   }, [creditCards]);
 
-  // Gom nhóm các giao dịch quẹt thẻ tín dụng chưa quyết toán, phân loại chu kỳ sao kê và cấn trừ cashback
+  // Gom nhóm các giao dịch quẹt thẻ tín dụng chưa quyết toán và phân loại chu kỳ sao kê
   const unsettledCardExpenses = useMemo<UnsettledCardGroup[]>(() => {
-    return buildUnsettledCardGroups({
-      activeCreditCards,
-      unsettledCardTransactions,
-      cashbackTransactions,
-      rawSettlementBatches,
-      settledCardTransactions
-    });
-  }, [
-    unsettledCardTransactions,
-    activeCreditCards,
-    cashbackTransactions,
-    rawSettlementBatches,
-    settledCardTransactions
-  ]);
+    const groups = activeCreditCards.map((card) => {
+      const cycleInfo = getCardBillingCycleInfo(card);
+      const cardTxs = unsettledCardTransactions
+        .filter((t) => t.cardId === card.id)
+        .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
-  // Tổng nợ sao kê đến hạn cần chuẩn bị trả đợt này (sau cấn trừ cashback)
+      const statementTxs: Transaction[] = [];
+      const nextCycleTxs: Transaction[] = [];
+
+      cardTxs.forEach((t) => {
+        const cat = classifyCardTransaction(t, cycleInfo);
+        if (cat === 'STATEMENT') {
+          statementTxs.push(t);
+        } else {
+          nextCycleTxs.push(t);
+        }
+      });
+
+      const statementAmount = statementTxs.reduce((sum, t) => sum + t.amount, 0);
+      const nextCycleAmount = nextCycleTxs.reduce((sum, t) => sum + t.amount, 0);
+      const total = statementAmount + nextCycleAmount;
+
+      return {
+        card,
+        statementTxs,
+        statementAmount,
+        nextCycleTxs,
+        nextCycleAmount,
+        transactions: cardTxs,
+        totalAmount: total,
+        currentDueDate: cycleInfo.currentDueDate,
+        nextDueDate: cycleInfo.nextDueDate
+      };
+    });
+
+    // Sắp xếp các nhóm thẻ: thẻ có nợ sao kê kỳ này lên trước, rồi đến thẻ có nợ kỳ tới, theo hạn gần nhất
+    return groups.sort((a, b) => {
+      if (a.statementAmount > 0 && b.statementAmount === 0) return -1;
+      if (a.statementAmount === 0 && b.statementAmount > 0) return 1;
+      if (a.totalAmount > 0 && b.totalAmount === 0) return -1;
+      if (a.totalAmount === 0 && b.totalAmount > 0) return 1;
+      return a.currentDueDate.localeCompare(b.currentDueDate);
+    });
+  }, [unsettledCardTransactions, activeCreditCards]);
+
+  // Tổng nợ sao kê đến hạn cần chuẩn bị trả đợt này
   const totalUnsettledCardAmount = useMemo(() => {
     return unsettledCardExpenses.reduce((sum, g) => sum + g.statementAmount, 0);
   }, [unsettledCardExpenses]);
 
-  // Tổng dư nợ thẻ bao gồm cả kỳ tích lũy tiếp theo (sau cấn trừ cashback)
+  // Tổng dư nợ thẻ bao gồm cả kỳ tích lũy tiếp theo
   const totalAllCreditCardDebt = useMemo(() => {
     return unsettledCardExpenses.reduce((sum, g) => sum + g.totalAmount, 0);
   }, [unsettledCardExpenses]);
 
   // TỔNG HỢP DANH SÁCH LỊCH SỬ QUYẾT TOÁN THẺ (Tự động nhận diện các đợt đã quyết toán)
   const settlementBatches = useMemo<SettlementBatch[]>(() => {
-    return buildSettlementBatches({
-      rawSettlementBatches,
-      settledCardTransactions,
-      cashbackTransactions,
-      creditCards,
-      householdId: activeHousehold?.id || ''
+    // Tập hợp ID các giao dịch đã thuộc về một batch chính thức
+    const batchedTxIds = new Set<string>();
+    rawSettlementBatches.forEach((b) => {
+      (b.txIds || []).forEach((id) => batchedTxIds.add(id));
     });
-  }, [rawSettlementBatches, settledCardTransactions, cashbackTransactions, creditCards, activeHousehold?.id]);
+
+    // Các giao dịch đã tất toán nhưng chưa có batch (legacy hoặc vừa quyết toán trước đó)
+    const unbatchedSettled = settledCardTransactions.filter((t) => !batchedTxIds.has(t.id));
+
+    if (unbatchedSettled.length === 0) {
+      return rawSettlementBatches;
+    }
+
+    // Nhóm các giao dịch chưa có batch theo (cardId, settledAt, settledBy)
+    const legacyGroups: Record<string, Transaction[]> = {};
+    unbatchedSettled.forEach((t) => {
+      const key = `${t.cardId || 'unknown'}_${t.settledAt || t.date || 'unknown'}_${t.settledBy || 'Chồng'}`;
+      if (!legacyGroups[key]) {
+        legacyGroups[key] = [];
+      }
+      legacyGroups[key].push(t);
+    });
+
+    const synthesizedBatches: SettlementBatch[] = Object.entries(legacyGroups).map(([key, txs]) => {
+      const first = txs[0];
+      const card = creditCards.find((c) => c.id === first.cardId);
+      const settledAtDate = first.settledAt || first.date || getLocalDateString();
+      const settledByPerson = (first.settledBy as 'Chồng' | 'Vợ') || 'Chồng';
+      const totalAmount = txs.reduce((sum, t) => sum + t.amount, 0);
+
+      return {
+        id: `legacy_${key}`,
+        householdId: activeHousehold?.id || '',
+        cardId: first.cardId || '',
+        cardName: card?.name || first.cardName || 'Thẻ tín dụng',
+        cardColor: card?.color || '#0F3D39',
+        last4Digits: card?.last4Digits || '',
+        amount: totalAmount,
+        txIds: txs.map((t) => t.id),
+        settledAt: settledAtDate,
+        settledBy: settledByPerson,
+        createdAt: first.timestamp || Date.now(),
+        txSnapshots: txs.map((t) => ({
+          id: t.id,
+          note: t.note || t.categoryName,
+          amount: t.amount,
+          date: t.date,
+          categoryName: t.categoryName,
+          paidBy: t.paidBy
+        }))
+      };
+    });
+
+    // Gộp và sắp xếp theo ngày quyết toán giảm dần (rồi đến createdAt)
+    const all = [...rawSettlementBatches, ...synthesizedBatches];
+    return all.sort((a, b) => {
+      const cmpDate = (b.settledAt || '').localeCompare(a.settledAt || '');
+      if (cmpDate !== 0) return cmpDate;
+      return b.createdAt - a.createdAt;
+    });
+  }, [rawSettlementBatches, settledCardTransactions, creditCards, activeHousehold?.id]);
 
   // THỐNG KÊ TỔNG TIỀN HOÀN THẺ (CASHBACK) THEO TỪNG THẺ & TOÀN TỔ ẤM
   const { cardCashbackByCardId, totalCardCashback } = useMemo(() => {
-    return computeCardCashbackStats(cashbackTransactions, rawSettlementBatches);
+    const byCard: Record<string, number> = {};
+    let total = 0;
+
+    // 1. Tập hợp từ các giao dịch thu nhập có isCashback === true
+    const countedBatchCashbackTxIds = new Set<string>();
+    cashbackTransactions.forEach((tx) => {
+      if (tx.amount > 0) {
+        const cId = tx.cardId || 'unknown';
+        byCard[cId] = (byCard[cId] || 0) + tx.amount;
+        total += tx.amount;
+        countedBatchCashbackTxIds.add(tx.id);
+      }
+    });
+
+    // 2. Phòng trường hợp đợt quyết toán có ghi nhận cashbackAmount nhưng chưa có trong cashbackTransactions
+    rawSettlementBatches.forEach((batch) => {
+      if (
+        batch.cashbackAmount &&
+        batch.cashbackAmount > 0 &&
+        (!batch.cashbackTxId || !countedBatchCashbackTxIds.has(batch.cashbackTxId))
+      ) {
+        const cId = batch.cardId || 'unknown';
+        byCard[cId] = (byCard[cId] || 0) + batch.cashbackAmount;
+        total += batch.cashbackAmount;
+      }
+    });
+
+    return {
+      cardCashbackByCardId: byCard,
+      totalCardCashback: total
+    };
   }, [cashbackTransactions, rawSettlementBatches]);
 
   // Tính số tiền thực sự tác động lên số dư gốc của mục tiêu (Trả lãi không làm giảm dư nợ gốc)
@@ -1187,14 +1295,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  // QUYẾT TOÁN THẺ TÍN DỤNG 1-CHẠM (1-TAP CARD SETTLEMENT + CẤN TRỪ CASHBACK)
+  // QUYẾT TOÁN THẺ TÍN DỤNG 1-CHẠM (1-TAP CARD SETTLEMENT + CASHBACK)
   const settleCard = async (
     cardId: string,
     paidByPerson: 'Chồng' | 'Vợ',
     mode: 'STATEMENT_ONLY' | 'ALL' = 'STATEMENT_ONLY',
     date?: string,
-    extraCashbackAmount?: number,
-    appliedCashbackTxIds?: string[]
+    cashbackAmount?: number
   ): Promise<void> => {
     if (!isFirebaseActive || !activeHousehold || !firebaseUser) return;
     playSuccessChime();
@@ -1214,22 +1321,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     const txIds = targetTxs.map((t) => t.id);
-    const totalGrossToSettle = targetTxs.reduce((sum, t) => sum + t.amount, 0);
-
-    // Xác định các khoản cashback đã ghi nhận sẵn được cấn trừ vào đợt quyết toán này
-    const candidateCashbacks = cardGroup?.unsettledCashbackTxs || [];
-    const defaultAppliedIds =
-      mode === 'ALL'
-        ? candidateCashbacks.map((t) => t.id)
-        : (cardGroup?.statementCashbackTxs || []).map((t) => t.id);
-    const selectedAppliedSet = new Set(appliedCashbackTxIds !== undefined ? appliedCashbackTxIds : defaultAppliedIds);
-    const appliedCashbackTxs = candidateCashbacks.filter((t) => selectedAppliedSet.has(t.id));
-    const actualAppliedIds = appliedCashbackTxs.map((t) => t.id);
-    const existingCashbackTotal = appliedCashbackTxs.reduce((sum, t) => sum + t.amount, 0);
-
-    const safeExtraCashback = extraCashbackAmount && extraCashbackAmount > 0 ? Math.round(extraCashbackAmount) : 0;
-    const totalCashbackApplied = existingCashbackTotal + safeExtraCashback;
-    const netAmount = Math.max(0, totalGrossToSettle - totalCashbackApplied);
+    const totalAmountToSettle = targetTxs.reduce((sum, t) => sum + t.amount, 0);
+    const safeCashback = cashbackAmount && cashbackAmount > 0 ? Math.round(cashbackAmount) : 0;
+    const netAmount = Math.max(0, totalAmountToSettle - safeCashback);
 
     const txSnapshots = targetTxs.map((t) => ({
       id: t.id,
@@ -1241,15 +1335,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }));
 
     try {
-      let createdCashbackTxId: string | undefined;
+      let cashbackTxId: string | undefined;
 
-      // CHỈ tạo giao dịch Thu nhập mới nếu người dùng nhập thêm khoản hoàn tiền mới chưa ghi nhận
-      if (safeExtraCashback > 0) {
+      // Nếu có tiền hoàn (Cashback), tự động tạo một giao dịch Thu nhập (INCOME) gắn với thẻ
+      if (safeCashback > 0) {
         const cashbackCat = categories.find((c) => c.id === 'cat_income_cashback') ||
           categories.find((c) => c.type === 'INCOME');
 
-        createdCashbackTxId = await addTransactionWithSummary(activeHousehold.id, {
-          amount: safeExtraCashback,
+        cashbackTxId = await addTransactionWithSummary(activeHousehold.id, {
+          amount: safeCashback,
           type: 'INCOME',
           categoryId: cashbackCat?.id || 'cat_income_cashback',
           categoryName: cashbackCat?.name || 'Hoàn tiền & Ưu đãi thẻ',
@@ -1261,17 +1355,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           paymentMethod: 'CREDIT_CARD',
           cardId,
           cardName: card?.name || 'Thẻ tín dụng',
-          isCashback: true,
-          applyToCardBalance: true,
-          isSettled: true,
-          settledAt: actualDate,
-          settledBy: paidByPerson
+          isCashback: true
         });
       }
-
-      const allCashbackIds = Array.from(
-        new Set([...actualAppliedIds, ...(createdCashbackTxId ? [createdCashbackTxId] : [])])
-      );
 
       await settleCreditCardTransactions(
         activeHousehold.id,
@@ -1283,27 +1369,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           cardName: card?.name || 'Thẻ tín dụng',
           cardColor: card?.color || '#0F3D39',
           last4Digits: card?.last4Digits || '',
-          amount: totalGrossToSettle,
-          cashbackAmount: totalCashbackApplied > 0 ? totalCashbackApplied : undefined,
-          netAmount: totalCashbackApplied > 0 ? netAmount : undefined,
-          cashbackTxId: createdCashbackTxId || actualAppliedIds[0],
-          cashbackTxIds: allCashbackIds.length > 0 ? allCashbackIds : undefined,
-          appliedCashbackTxIds: actualAppliedIds.length > 0 ? actualAppliedIds : undefined,
-          createdCashbackTxId,
-          statementDate: mode === 'ALL' ? cardGroup?.nextStatementDate : cardGroup?.currentStatementDate,
-          dueDate: mode === 'ALL' ? cardGroup?.nextDueDate : cardGroup?.currentDueDate,
-          mode,
+          amount: totalAmountToSettle,
+          cashbackAmount: safeCashback > 0 ? safeCashback : undefined,
+          netAmount: safeCashback > 0 ? netAmount : undefined,
+          cashbackTxId,
           txSnapshots
         }
       );
 
-      if (totalCashbackApplied > 0) {
-        showToast(
-          `Đã quyết toán thẻ ${card?.name || ''}: thực trả ${formatVND(netAmount)} (đã cấn trừ ${formatVND(totalCashbackApplied)} hoàn tiền)!`,
-          'success'
-        );
+      if (safeCashback > 0) {
+        showToast(`Đã quyết toán thẻ ${card?.name || ''} & ghi nhận hoàn tiền +${formatVND(safeCashback)}!`, 'success');
       } else {
-        showToast(`Đã quyết toán thẻ ${card?.name || ''} (${formatVND(netAmount)})!`, 'success');
+        showToast(`Đã quyết toán thẻ ${card?.name || ''}!`, 'success');
       }
     } catch (err) {
       console.error('Lỗi quyết toán thẻ trên Firestore:', err);
@@ -1318,8 +1395,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     amount: number,
     receivedBy: 'Chồng' | 'Vợ',
     date?: string,
-    note?: string,
-    applyToCardBalance: boolean = true
+    note?: string
   ): Promise<void> => {
     if (!isFirebaseActive || !activeHousehold || !firebaseUser) return;
     if (!amount || amount <= 0) return;
@@ -1346,14 +1422,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         paymentMethod: 'CREDIT_CARD',
         cardId,
         cardName: card?.name || 'Thẻ tín dụng',
-        isCashback: true,
-        applyToCardBalance,
-        isSettled: applyToCardBalance ? false : undefined
+        isCashback: true
       });
-      showToast(
-        `Đã ghi nhận hoàn tiền +${formatVND(amount)} cho thẻ ${card?.name || ''}${applyToCardBalance ? ' (đã cấn trừ vào dư nợ)' : ''}!`,
-        'success'
-      );
+      showToast(`Đã ghi nhận hoàn tiền +${formatVND(amount)} cho thẻ ${card?.name || ''}!`, 'success');
     } catch (err) {
       console.error('Lỗi khi ghi nhận hoàn tiền thẻ:', err);
       showToast('Không thể ghi nhận hoàn tiền thẻ. Vui lòng thử lại!', 'error');
@@ -1368,14 +1439,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     triggerHaptic(12);
 
     try {
-      await undoSettlementBatch(
-        activeHousehold.id,
-        batch.id,
-        batch.txIds,
-        batch.cashbackTxId,
-        batch.appliedCashbackTxIds,
-        batch.createdCashbackTxId
-      );
+      await undoSettlementBatch(activeHousehold.id, batch.id, batch.txIds, batch.cashbackTxId);
       showToast(`Đã hoàn tác quyết toán thẻ ${batch.cardName}!`, 'info');
     } catch (err) {
       console.error('Lỗi khi hoàn tác quyết toán:', err);

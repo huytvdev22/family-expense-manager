@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   Plus,
   History,
-  Gift,
   Sparkles
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -50,11 +49,8 @@ export const PendingExpensesSection: React.FC = () => {
   // Modal chỉnh sửa khoản quẹt thẻ tín dụng
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
-  // Bottom Sheet quyết toán thẻ tín dụng (lưu cardId để luôn lấy dữ liệu realtime mới nhất)
-  const [settlingCardId, setSettlingCardId] = useState<string | null>(null);
-  const settlingGroup = settlingCardId
-    ? unsettledCardExpenses.find((g) => g.card.id === settlingCardId) || null
-    : null;
+  // Bottom Sheet quyết toán thẻ tín dụng
+  const [settlingGroup, setSettlingGroup] = useState<UnsettledCardGroup | null>(null);
 
   // Modal quản lý thẻ tín dụng
   const [isCardManagerOpen, setIsCardManagerOpen] = useState<boolean>(false);
@@ -107,7 +103,7 @@ export const PendingExpensesSection: React.FC = () => {
     e.stopPropagation();
     playActionClick();
     triggerHaptic(10);
-    setSettlingCardId(group.card.id);
+    setSettlingGroup(group);
   };
 
   const hasCreditCards = activeCreditCards.length > 0;
@@ -163,53 +159,6 @@ export const PendingExpensesSection: React.FC = () => {
             className="text-[#A8A29E] hover:text-[#0F3D39] p-1 rounded-lg hover:bg-[#F5F3EF] opacity-70 group-hover:opacity-100 transition-all cursor-pointer"
             title="Chỉnh sửa khoản quẹt thẻ"
             aria-label="Chỉnh sửa"
-          >
-            <Pencil className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-    );
-  };
-
-  // Render một dòng hoàn tiền (Cashback) đang được cấn trừ vào dư nợ thẻ
-  const renderCardCashbackRow = (tx: Transaction) => {
-    return (
-      <div
-        key={tx.id}
-        onClick={() => handleOpenTransaction(tx)}
-        className="py-2 px-2 -mx-1 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#ECFDF5]/50 hover:bg-[#ECFDF5] transition-all cursor-pointer group select-none"
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#A7F3D0] bg-white text-[#059669] shadow-2xs">
-            <Gift className="w-3.5 h-3.5" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <p className="font-semibold text-[#065F46] truncate">
-                {tx.note || 'Hoàn tiền (Cashback)'}
-              </p>
-              <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-white text-[#059669] font-bold border border-[#A7F3D0] shrink-0">
-                Cấn trừ
-              </span>
-            </div>
-            <p className="text-[10px] text-[#047857]/80 font-mono mt-0.5">
-              {formatDisplayDate(tx.date)} • {tx.paidBy} nhận
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="font-mono font-bold text-[#059669] tabular-nums">
-            -{formatVND(tx.amount)}
-          </span>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenTransaction(tx);
-            }}
-            className="text-[#059669]/60 hover:text-[#059669] p-1 rounded-lg hover:bg-white transition-all cursor-pointer"
-            title="Chỉnh sửa khoản hoàn tiền"
-            aria-label="Chỉnh sửa hoàn tiền"
           >
             <Pencil className="w-3.5 h-3.5" />
           </button>
@@ -342,35 +291,11 @@ export const PendingExpensesSection: React.FC = () => {
 
             <div className="space-y-2">
               {unsettledCardExpenses.map((group) => {
-                const {
-                  card,
-                  currentStatementDate,
-                  nextStatementDate,
-                  statementTxs,
-                  statementGrossAmount,
-                  statementCashbackTxs,
-                  statementCashbackAmount,
-                  statementAmount,
-                  nextCycleTxs,
-                  nextCycleGrossAmount,
-                  nextCycleCashbackTxs,
-                  nextCycleCashbackAmount,
-                  carryOverCashbackAmount = 0,
-                  nextCycleAmount,
-                  unsettledCashbackTxs,
-                  totalAmount,
-                  currentDueDate,
-                  nextDueDate
-                } = group;
+                const { card, statementTxs, statementAmount, nextCycleTxs, nextCycleAmount, transactions: cardTxs, totalAmount, currentDueDate, nextDueDate } = group;
                 const isExpanded = Boolean(expandedCardIds[card.id]);
-                const hasUnsettledStatement = statementTxs.length > 0;
-                const hasStatementDue = statementAmount > 0;
-                const hasNextCycleTxs = nextCycleTxs.length > 0;
-                const hasAnyUnsettledExpense = hasUnsettledStatement || hasNextCycleTxs;
-                const hasUnsettledCashbackOnly = !hasAnyUnsettledExpense && unsettledCashbackTxs.length > 0;
-
-                const activeDueDate = hasUnsettledStatement ? currentDueDate : nextDueDate;
+                const activeDueDate = statementAmount > 0 ? currentDueDate : nextDueDate;
                 const dueBadge = formatDueDateBadge(activeDueDate);
+                const hasStatementDue = statementAmount > 0;
                 const hasAnyBalance = totalAmount > 0;
                 const cardCashback = cardCashbackByCardId[card.id] || 0;
 
@@ -410,53 +335,23 @@ export const PendingExpensesSection: React.FC = () => {
 
                           {/* Badge Hạn sao kê & Dòng phụ kỳ tới */}
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 min-w-0">
-                            {hasStatementDue ? (
-                              <span
-                                className={`text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 ${
-                                  dueBadge.status === 'OVERDUE'
-                                    ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FCA5A5]'
-                                    : dueBadge.status === 'DUE_SOON'
-                                    ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
-                                    : 'bg-[#FAF9F6] text-[#78716C] border border-[#E6E2DA]'
-                                }`}
-                              >
-                                <Calendar className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">
-                                  <span className="hidden sm:inline">Chốt {formatDisplayDate(currentStatementDate)} • Hạn: {formatDisplayDate(activeDueDate)} • </span>
-                                  {dueBadge.label}
-                                </span>
+                            <span
+                              className={`text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 ${
+                                dueBadge.status === 'OVERDUE'
+                                  ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FCA5A5]'
+                                  : dueBadge.status === 'DUE_SOON'
+                                  ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                                  : 'bg-[#FAF9F6] text-[#78716C] border border-[#E6E2DA]'
+                              }`}
+                            >
+                              <Calendar className="w-2.5 h-2.5 shrink-0" />
+                              <span className="truncate">
+                                <span className="hidden sm:inline">Hạn: {formatDisplayDate(activeDueDate)} • </span>
+                                {dueBadge.label}
                               </span>
-                            ) : hasUnsettledStatement ? (
-                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
-                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">
-                                  Cashback đã bù đủ kỳ chốt {formatDisplayDate(currentStatementDate)}
-                                </span>
-                              </span>
-                            ) : hasNextCycleTxs ? (
-                              <span
-                                className={`text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 ${
-                                  dueBadge.status === 'DUE_SOON'
-                                    ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
-                                    : 'bg-[#FAF9F6] text-[#78716C] border border-[#E6E2DA]'
-                                }`}
-                              >
-                                <Calendar className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">
-                                  <span className="hidden sm:inline">Chốt kỳ tới {formatDisplayDate(nextStatementDate)} • Hạn: {formatDisplayDate(activeDueDate)} • </span>
-                                  {dueBadge.label}
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
-                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
-                                <span className="truncate">
-                                  Đã tất toán • Chốt tới {formatDisplayDate(currentStatementDate)}
-                                </span>
-                              </span>
-                            )}
+                            </span>
 
-                            {nextCycleAmount > 0 && hasUnsettledStatement && (
+                            {nextCycleAmount > 0 && statementAmount > 0 && (
                               <span className="text-[10px] text-[#78716C] font-mono hidden sm:inline">
                                 (+{displayAmount(nextCycleAmount)} kỳ tới)
                               </span>
@@ -469,7 +364,7 @@ export const PendingExpensesSection: React.FC = () => {
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-right">
                           <span
-                            title={formatVND(hasUnsettledStatement ? statementAmount : nextCycleAmount)}
+                            title={formatVND(hasStatementDue ? statementAmount : nextCycleAmount)}
                             className={`text-xs sm:text-sm font-bold font-mono tabular-nums block ${
                               hasStatementDue
                                 ? 'text-[#B45309]'
@@ -478,16 +373,10 @@ export const PendingExpensesSection: React.FC = () => {
                                 : 'text-[#059669]'
                             }`}
                           >
-                            {displayAmount(hasUnsettledStatement ? statementAmount : nextCycleAmount)}
+                            {displayAmount(hasStatementDue ? statementAmount : nextCycleAmount)}
                           </span>
                           <p className="text-[9px] text-[#A8A29E]">
-                            {hasUnsettledStatement
-                              ? `${statementTxs.length} khoản sao kê${statementCashbackAmount > 0 ? ' (đã trừ hoàn)' : ''}`
-                              : hasNextCycleTxs
-                              ? `${nextCycleTxs.length} quẹt kỳ tới`
-                              : hasUnsettledCashbackOnly
-                              ? `Còn ${unsettledCashbackTxs.length} hoàn tiền chờ trừ`
-                              : 'Đã tất toán'}
+                            {hasStatementDue ? `${statementTxs.length} khoản sao kê` : hasAnyBalance ? `${nextCycleTxs.length} quẹt kỳ tới` : 'Đã tất toán'}
                           </p>
                         </div>
 
@@ -501,87 +390,51 @@ export const PendingExpensesSection: React.FC = () => {
                     {/* Danh sách các khoản quẹt thẻ con: Phân chia 2 nhóm kỳ sao kê */}
                     {isExpanded && (
                       <div className="border-t border-[#F5F3EF] bg-[#FAF9F6]/80 px-3 py-2.5 animate-in fade-in duration-150 space-y-2.5">
-                        {!hasAnyUnsettledExpense && !hasUnsettledCashbackOnly ? (
+                        {cardTxs.length === 0 ? (
                           <div className="py-2.5 text-center flex items-center justify-center gap-1.5 text-xs text-[#059669] font-medium">
                             <CheckCircle2 className="w-4 h-4" />
-                            <span>Thẻ đã được tất toán toàn bộ (kỳ chốt {formatDisplayDate(currentStatementDate)})</span>
+                            <span>Thẻ đã được tất toán toàn bộ</span>
                           </div>
                         ) : (
                           <>
                             {/* NHÓM 1: KỲ SAO KÊ ĐẾN HẠN ĐỢT NÀY */}
-                            {hasUnsettledStatement && (
+                            {statementTxs.length > 0 && (
                               <div>
-                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60 gap-2">
-                                  <span className="text-[10px] font-bold text-[#B45309] uppercase tracking-wider flex items-center gap-1 min-w-0 truncate">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#B45309] shrink-0" />
-                                    <span>Kỳ chốt {formatDisplayDate(currentStatementDate)} • Hạn {formatDisplayDate(currentDueDate)}</span>
+                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60">
+                                  <span className="text-[10px] font-bold text-[#B45309] uppercase tracking-wider flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
+                                    Kỳ sao kê đến hạn ({formatDisplayDate(currentDueDate)})
                                   </span>
-                                  <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                                    {statementCashbackAmount > 0 && (
-                                      <span className="text-[#A8A29E] line-through">
-                                        {displayAmount(statementGrossAmount)}
-                                      </span>
-                                    )}
-                                    <span className="font-bold text-[#B45309]">
-                                      {displayAmount(statementAmount)}
-                                    </span>
-                                  </div>
+                                  <span className="text-[10px] font-mono font-bold text-[#B45309]">
+                                    {displayAmount(statementAmount)}
+                                  </span>
                                 </div>
                                 <div className="divide-y divide-[#F5F3EF]">
                                   {statementTxs.map(renderCardTxRow)}
-                                  {statementCashbackTxs.map(renderCardCashbackRow)}
                                 </div>
                               </div>
                             )}
 
                             {/* NHÓM 2: KỲ TÍCH LŨY KẾ TIẾP (CHƯA CHỐT SAO KÊ) */}
-                            {hasNextCycleTxs && (
-                              <div className={hasUnsettledStatement ? "pt-2 border-t border-[#E6E2DA]/60" : ""}>
-                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60 gap-2">
-                                  <span className="text-[10px] font-bold text-[#0F3D39] uppercase tracking-wider flex items-center gap-1 min-w-0 truncate">
-                                    <Clock className="w-3 h-3 text-[#0F3D39] shrink-0" />
-                                    <span>Kỳ tới (chốt {formatDisplayDate(nextStatementDate)} • hạn {formatDisplayDate(nextDueDate)})</span>
+                            {nextCycleTxs.length > 0 && (
+                              <div className={statementTxs.length > 0 ? "pt-2 border-t border-[#E6E2DA]/60" : ""}>
+                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60">
+                                  <span className="text-[10px] font-bold text-[#0F3D39] uppercase tracking-wider flex items-center gap-1">
+                                    <Clock className="w-3 h-3 text-[#0F3D39]" />
+                                    Kỳ kế tiếp ({formatDisplayDate(nextDueDate)}) • Chưa chốt
                                   </span>
-                                  <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                                    {nextCycleCashbackAmount > 0 && (
-                                      <span className="text-[#A8A29E] line-through">
-                                        {displayAmount(nextCycleGrossAmount)}
-                                      </span>
-                                    )}
-                                    <span className="font-bold text-[#0F3D39]">
-                                      {displayAmount(nextCycleAmount)}
-                                    </span>
-                                  </div>
+                                  <span className="text-[10px] font-mono font-bold text-[#0F3D39]">
+                                    {displayAmount(nextCycleAmount)}
+                                  </span>
                                 </div>
                                 <div className="divide-y divide-[#F5F3EF]">
                                   {nextCycleTxs.map(renderCardTxRow)}
-                                  {nextCycleCashbackTxs.map(renderCardCashbackRow)}
-                                </div>
-                                {carryOverCashbackAmount > 0 && (
-                                  <p className="text-[10px] text-[#059669] font-medium mt-1 px-1">
-                                    ✓ Đã chuyển tiếp {formatVND(carryOverCashbackAmount)} tiền hoàn dư từ kỳ trước sang cấn trừ kỳ này.
-                                  </p>
-                                )}
-                              </div>
-                            )}
-
-                            {/* NHÓM 3: CHỈ CÓ HOÀN TIỀN CHƯA CẤN TRỪ (chưa có giao dịch chi tiêu mới) */}
-                            {hasUnsettledCashbackOnly && (
-                              <div className="space-y-1.5">
-                                <div className="flex items-center justify-between pb-1 border-b border-[#E6E2DA]/60">
-                                  <span className="text-[10px] font-bold text-[#059669] uppercase tracking-wider flex items-center gap-1">
-                                    <Gift className="w-3 h-3" />
-                                    Hoàn tiền sẵn sàng cấn trừ vào giao dịch thẻ tiếp theo
-                                  </span>
-                                </div>
-                                <div className="divide-y divide-[#F5F3EF]">
-                                  {unsettledCashbackTxs.map(renderCardCashbackRow)}
                                 </div>
                               </div>
                             )}
 
                             {/* Nút Quyết toán thẻ đặt ở chân danh sách chi tiết */}
-                            {hasAnyUnsettledExpense && (
+                            {hasAnyBalance && (
                               <div className="pt-2 border-t border-[#E6E2DA]/60">
                                 <button
                                   type="button"
@@ -590,7 +443,7 @@ export const PendingExpensesSection: React.FC = () => {
                                 >
                                   <Check className="w-3.5 h-3.5 stroke-[2.5]" />
                                   <span>
-                                    Quyết toán thẻ {card.name} ({formatVND(hasUnsettledStatement ? statementAmount : nextCycleAmount)})
+                                    Quyết toán thẻ {card.name} ({formatVND(hasStatementDue ? statementAmount : nextCycleAmount)})
                                   </span>
                                 </button>
                               </div>
@@ -726,12 +579,12 @@ export const PendingExpensesSection: React.FC = () => {
       {settlingGroup && (
         <SettleCreditCardBottomSheet
           isOpen={Boolean(settlingGroup)}
-          onClose={() => setSettlingCardId(null)}
+          onClose={() => setSettlingGroup(null)}
           card={settlingGroup.card}
           group={settlingGroup}
           transactions={settlingGroup.transactions}
           totalAmount={settlingGroup.totalAmount}
-          dueDate={settlingGroup.statementTxs.length > 0 ? settlingGroup.currentDueDate : settlingGroup.nextDueDate}
+          dueDate={settlingGroup.statementAmount > 0 ? settlingGroup.currentDueDate : settlingGroup.nextDueDate}
         />
       )}
 

@@ -69,9 +69,8 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
   const [assignedTo, setAssignedTo] = useState<'Chồng' | 'Vợ' | 'Cả hai'>(userRole || 'Chồng');
   const [isAIModalOpen, setIsAIModalOpen] = useState<boolean>(false);
 
-  // Thẻ tín dụng được chọn (nếu thanh toán qua thẻ) & tùy chọn cấn trừ cashback
+  // Thẻ tín dụng được chọn (nếu thanh toán qua thẻ)
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [applyCashbackToCardBalance, setApplyCashbackToCardBalance] = useState<boolean>(true);
 
   // Giá trị số tiền đang nhập dạng chuỗi
   const [amountStr, setAmountStr] = useState<string>('0');
@@ -392,8 +391,6 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
         const targetCard = chosenCard || activeCreditCards[0];
         txPayload.paymentMethod = 'CREDIT_CARD';
         txPayload.isCashback = true;
-        txPayload.applyToCardBalance = applyCashbackToCardBalance;
-        txPayload.isSettled = applyCashbackToCardBalance ? false : undefined;
         if (targetCard) {
           txPayload.cardId = targetCard.id;
           txPayload.cardName = targetCard.name;
@@ -613,25 +610,6 @@ export const Numpad: React.FC<NumpadProps> = ({ onSuccess, className = '', isBot
               }`}
             >
               <span>💵 Tiền mặt / CK</span>
-            </button>
-          )}
-
-          {txType === 'INCOME' && selectedCategory?.id === 'cat_income_cashback' && (
-            <button
-              type="button"
-              onClick={() => {
-                playActionClick();
-                triggerHaptic(8);
-                setApplyCashbackToCardBalance((prev) => !prev);
-              }}
-              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border flex items-center gap-1 shrink-0 transition-all cursor-pointer ${
-                applyCashbackToCardBalance
-                  ? 'bg-[#ECFDF5] text-[#059669] border-[#059669]'
-                  : 'bg-[#FAF9F6] text-[#78716C] border-[#E6E2DA]'
-              }`}
-              title="Bật để cấn trừ trực tiếp tiền hoàn vào dư nợ thẻ tín dụng"
-            >
-              <span>{applyCashbackToCardBalance ? '✓ Trừ dư nợ thẻ' : 'Không trừ dư nợ'}</span>
             </button>
           )}
 

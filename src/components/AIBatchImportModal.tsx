@@ -65,8 +65,6 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     financialGoals,
     activeCreditCards,
     creditCards,
-    unsettledCardExpenses,
-    settleCard,
     logBatchTransactions,
     logBatchPendingExpenses,
     firebaseUser
@@ -678,8 +676,6 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
               activeCreditCards[0];
             baseTx.paymentMethod = 'CREDIT_CARD';
             baseTx.isCashback = true;
-            baseTx.applyToCardBalance = true;
-            baseTx.isSettled = false;
             if (targetCard) {
               baseTx.cardId = targetCard.id;
               baseTx.cardName = targetCard.name;
@@ -1167,48 +1163,12 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                         </div>
 
                         {/* Hàng 3.5: Nguồn thanh toán (Tiền mặt / Thẻ tín dụng) & Cảnh báo thanh toán sao kê */}
-                        {tx.isPotentialSettlement && (() => {
-                          const matchedGroup =
-                            (tx.cardId
-                              ? unsettledCardExpenses.find((g) => g.card.id === tx.cardId)
-                              : undefined) ||
-                            unsettledCardExpenses.find(
-                              (g) =>
-                                g.statementTxs.length > 0 &&
-                                Math.abs(g.statementAmount - tx.amount) < 1000
-                            );
-                          const canQuickSettle = Boolean(matchedGroup && matchedGroup.statementTxs.length > 0);
-                          return (
-                            <div className="px-2.5 py-2 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#B45309] flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                <span>Nghi là trả sao kê thẻ tín dụng (tạm bỏ chọn để tránh đếm trùng với khoản quẹt thẻ).</span>
-                              </div>
-                              {canQuickSettle && matchedGroup && (
-                                <button
-                                  type="button"
-                                  onClick={async () => {
-                                    try {
-                                      const settleRole = tx.paidBy === 'Vợ' ? 'Vợ' : 'Chồng';
-                                      await settleCard(
-                                        matchedGroup.card.id,
-                                        settleRole,
-                                        'STATEMENT_ONLY',
-                                        tx.date || getLocalDateString()
-                                      );
-                                      handleDeleteTxItem(tx.id);
-                                    } catch (err) {
-                                      console.error('Lỗi khi quyết toán nhanh từ dòng sao kê:', err);
-                                    }
-                                  }}
-                                  className="px-2.5 py-1 rounded-lg bg-[#0F3D39] hover:bg-[#134E48] text-white text-[10px] font-bold shrink-0 cursor-pointer transition-colors"
-                                >
-                                  ✓ Quyết toán kỳ thẻ {matchedGroup.card.name} ngay
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
+                        {tx.isPotentialSettlement && (
+                          <div className="px-2.5 py-1.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] text-[11px] text-[#B45309] flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Nghi là trả sao kê thẻ tín dụng (tạm bỏ chọn để tránh đếm trùng với khoản quẹt thẻ).</span>
+                          </div>
+                        )}
 
                         {((isExpense && !tx.goalId) || (!isExpense && (tx.isCashback || tx.categoryId === 'cat_income_cashback'))) && (activeCreditCards.length > 0 || tx.paymentMethod === 'CREDIT_CARD') && (
                           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">

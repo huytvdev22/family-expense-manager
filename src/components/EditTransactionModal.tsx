@@ -35,7 +35,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(transaction?.goalId || null);
   const [debtPaymentType, setDebtPaymentType] = useState<DebtPaymentType>(transaction?.debtPaymentType || 'PRINCIPAL');
   const [selectedCardId, setSelectedCardId] = useState<string | null>(transaction?.cardId || null);
-  const [applyToCardBalance, setApplyToCardBalance] = useState<boolean>(transaction?.applyToCardBalance !== false);
   const [isSettled, setIsSettled] = useState<boolean>(false);
   const [settledAt, setSettledAt] = useState<string>('');
   const [settledBy, setSettledBy] = useState<'Chồng' | 'Vợ'>('Chồng');
@@ -69,12 +68,9 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         lastExpenseCatId.current = transaction.categoryId;
         lastExpenseGoalId.current = transaction.goalId || null;
         setSelectedCardId(transaction.cardId || null);
-        setApplyToCardBalance(true);
       } else {
         lastIncomeCatId.current = transaction.categoryId;
-        const isCb = Boolean(transaction.isCashback || transaction.categoryId === 'cat_income_cashback');
-        setSelectedCardId(isCb ? (transaction.cardId || null) : null);
-        setApplyToCardBalance(transaction.applyToCardBalance !== false);
+        setSelectedCardId(null);
       }
     }
   }, [transaction]);
@@ -109,8 +105,7 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         setSelectedCategoryId(validCat.id);
       }
       setSelectedGoalId(null);
-      const isTargetCashback = validCat?.id === 'cat_income_cashback' || Boolean(transaction?.isCashback);
-      setSelectedCardId(isTargetCashback ? (transaction?.cardId || activeCreditCards[0]?.id || null) : null);
+      setSelectedCardId(null);
     }
   };
 
@@ -123,9 +118,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
       lastExpenseCatId.current = catId;
     } else {
       lastIncomeCatId.current = catId;
-      if (catId === 'cat_income_cashback' && !selectedCardId) {
-        setSelectedCardId(transaction?.cardId || activeCreditCards[0]?.id || null);
-      }
     }
   };
 
@@ -256,7 +248,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         updatedTx.cardName = chosenCard ? chosenCard.name : (transaction.cardName || '');
         updatedTx.isSettled = isSettled;
         delete updatedTx.isCashback;
-        delete updatedTx.applyToCardBalance;
         if (isSettled) {
           updatedTx.settledAt = settledAt || getLocalDateString();
           updatedTx.settledBy = settledBy;
@@ -269,34 +260,17 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
           delete updatedTx.settlementBatchId;
         }
       } else if (txType === 'INCOME' && (transaction.isCashback || cat.id === 'cat_income_cashback')) {
-        const fallbackCardId = selectedCardId || transaction.cardId || activeCreditCards[0]?.id || null;
-        const chosenCard = fallbackCardId
-          ? (activeCreditCards.find((c) => c.id === fallbackCardId) || creditCards.find((c) => c.id === fallbackCardId))
+        const chosenCard = selectedCardId
+          ? (activeCreditCards.find((c) => c.id === selectedCardId) || creditCards.find((c) => c.id === selectedCardId))
           : null;
         updatedTx.paymentMethod = 'CREDIT_CARD';
         updatedTx.isCashback = true;
-        updatedTx.applyToCardBalance = applyToCardBalance;
-        updatedTx.cardId = chosenCard ? chosenCard.id : (fallbackCardId || undefined);
+        updatedTx.cardId = chosenCard ? chosenCard.id : (selectedCardId || transaction.cardId);
         updatedTx.cardName = chosenCard ? chosenCard.name : (transaction.cardName || '');
-        if (applyToCardBalance) {
-          updatedTx.isSettled = isSettled;
-          if (isSettled) {
-            updatedTx.settledAt = settledAt || getLocalDateString();
-            updatedTx.settledBy = settledBy;
-            if (transaction.settlementBatchId) {
-              updatedTx.settlementBatchId = transaction.settlementBatchId;
-            }
-          } else {
-            delete updatedTx.settledAt;
-            delete updatedTx.settledBy;
-            delete updatedTx.settlementBatchId;
-          }
-        } else {
-          delete updatedTx.isSettled;
-          delete updatedTx.settledAt;
-          delete updatedTx.settledBy;
-          delete updatedTx.settlementBatchId;
-        }
+        delete updatedTx.isSettled;
+        delete updatedTx.settledAt;
+        delete updatedTx.settledBy;
+        delete updatedTx.settlementBatchId;
       } else {
         updatedTx.paymentMethod = 'CASH';
         delete updatedTx.cardId;
@@ -306,7 +280,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
         delete updatedTx.settledBy;
         delete updatedTx.settlementBatchId;
         delete updatedTx.isCashback;
-        delete updatedTx.applyToCardBalance;
       }
 
       await editTransaction(transaction, updatedTx);
@@ -801,88 +774,6 @@ export const EditTransactionModal: React.FC<EditTransactionModalProps> = ({
                       </div>
                     )}
                   </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Cấu hình Hoàn tiền thẻ tín dụng (Cashback) khi là Thu nhập hoàn tiền */}
-          {txType === 'INCOME' && (transaction.isCashback || selectedCategoryId === 'cat_income_cashback') && (activeCreditCards.length > 0 || Boolean(transaction?.cardId)) && (
-            <div className="bg-[#ECFDF5]/60 border border-[#A7F3D0] rounded-2xl p-3 space-y-2.5 shadow-2xs">
-              <div className="flex items-center justify-between px-0.5">
-                <span className="text-[11px] font-bold text-[#065F46] uppercase tracking-wider flex items-center gap-1.5">
-                  <CardIcon className="w-3.5 h-3.5 text-[#059669]" />
-                  Thẻ nhận hoàn tiền (Cashback)
-                </span>
-                {isSettled && applyToCardBalance && (
-                  <span className="text-[10px] font-semibold bg-white text-[#059669] border border-[#A7F3D0] px-1.5 py-0.2 rounded-md">
-                    Đã quyết toán cùng sao kê
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                {activeCreditCards.map((card) => {
-                  const isChosen = (selectedCardId || transaction.cardId) === card.id;
-                  return (
-                    <button
-                      key={card.id}
-                      type="button"
-                      onClick={() => {
-                        playActionClick();
-                        triggerHaptic(8);
-                        setSelectedCardId(card.id);
-                      }}
-                      className={`shrink-0 px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-2 transition-all cursor-pointer ${
-                        isChosen
-                          ? 'bg-white border-[#059669] ring-2 ring-[#059669]/20 shadow-xs'
-                          : 'bg-white text-[#1C1917] border-[#E6E2DA] hover:bg-[#F5F3EF]'
-                      }`}
-                    >
-                      <div
-                        className="w-4 h-4 rounded-md flex items-center justify-center text-white shrink-0 shadow-2xs"
-                        style={{ backgroundColor: card.color || '#0F3D39' }}
-                      >
-                        <CardIcon className="w-2.5 h-2.5" />
-                      </div>
-                      <span className="font-semibold truncate max-w-[120px]">{card.name}</span>
-                      <span className="font-mono text-[10px] text-[#78716C]">•••• {card.last4Digits}</span>
-                      {isChosen && <Check className="w-3 h-3 text-[#059669] stroke-[2.5]" />}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[#A7F3D0] bg-white text-xs cursor-pointer select-none">
-                <span className="text-[#065F46] font-medium">
-                  Cấn trừ trực tiếp vào dư nợ thẻ tín dụng
-                </span>
-                <input
-                  type="checkbox"
-                  checked={applyToCardBalance}
-                  onChange={(e) => setApplyToCardBalance(e.target.checked)}
-                  className="w-4 h-4 accent-[#059669] cursor-pointer"
-                />
-              </label>
-
-              {applyToCardBalance && (
-                <div className="flex items-center justify-between text-[11px] bg-white border border-[#E6E2DA] rounded-xl px-3 py-2">
-                  <span className="text-[#78716C]">
-                    {isSettled ? 'Đã khấu trừ vào đợt quyết toán' : 'Đang cấn trừ vào dư nợ thẻ chờ sao kê'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playActionClick();
-                      setIsSettled((prev) => !prev);
-                      if (!settledAt) setSettledAt(getLocalDateString());
-                    }}
-                    className={`font-semibold hover:underline cursor-pointer ${
-                      isSettled ? 'text-[#DC2626]' : 'text-[#059669]'
-                    }`}
-                  >
-                    {isSettled ? '↩ Mở lại để cấn trừ' : '✓ Đánh dấu đã quyết toán'}
-                  </button>
                 </div>
               )}
             </div>
