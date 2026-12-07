@@ -6,6 +6,7 @@ import {
   updateDoc,
   deleteDoc,
   runTransaction,
+  writeBatch,
   increment,
   arrayUnion,
   query,
@@ -263,6 +264,19 @@ export async function updateTransactionWithSummary(
       updatePayload.isSettled = deleteField();
       updatePayload.settledAt = deleteField();
       updatePayload.settledBy = deleteField();
+      updatePayload.settlementBatchId = deleteField();
+      updatePayload.isCashback = deleteField();
+      updatePayload.applyToCardBalance = deleteField();
+    } else {
+      if (oldTx.isSettled && !updatedTx.isSettled) {
+        updatePayload.settledAt = deleteField();
+        updatePayload.settledBy = deleteField();
+        updatePayload.settlementBatchId = deleteField();
+      }
+      if (oldTx.isCashback && !updatedTx.isCashback) {
+        updatePayload.isCashback = deleteField();
+        updatePayload.applyToCardBalance = deleteField();
+      }
     }
 
     transaction.set(txRef, cleanFirestorePayload(updatePayload), { merge: true });
@@ -1213,10 +1227,17 @@ export async function updateCreditCard(
   if (!db) throw new Error('Firestore chưa được khởi tạo');
 
   const cardRef = doc(db, `households/${householdId}/credit_cards`, cardId);
-  await updateDoc(cardRef, cleanFirestorePayload({
+  const payload: Record<string, any> = {
     ...updates,
     updatedAt: Date.now()
-  }));
+  };
+
+  if (updates.dueType === 'FIXED_DAY') {
+    payload.daysAfterStatement = deleteField();
+    payload.gracePeriodDays = deleteField();
+  }
+
+  await updateDoc(cardRef, cleanFirestorePayload(payload));
 }
 
 /**
@@ -1251,6 +1272,13 @@ export async function settleCreditCardTransactions(
     cashbackAmount?: number;
     netAmount?: number;
     cashbackTxId?: string;
+    cashbackTxIds?: string[];
+    appliedCashbackTxIds?: string[];
+    createdCashbackTxId?: string;
+    statementDate?: string;
+    cycleStartDate?: string;
+    dueDate?: string;
+    mode?: 'CYCLE' | 'STATEMENT_ONLY' | 'ALL';
     txSnapshots?: SettlementBatchTxSnapshot[];
   }
 ): Promise<string> {
@@ -1260,81 +1288,131 @@ export async function settleCreditCardTransactions(
   const actualDate = settledDate || new Date().toISOString().substring(0, 10);
   const batchId = `batch_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
-  // 1. Tạo bản ghi đợt quyết toán SettlementBatch
+  const appliedCbIds = batchMetadata?.appliedCashbackTxIds || [];
+  const createdCbId = batchMetadata?.createdCashbackTxId;
+  const allCbIds = Array.from(
+    new Set([
+      ...(batchMetadata?.cashbackTxIds || []),
+      ...appliedCbIds,
+      ...(createdCbId ? [createdCbId] : []),
+      ...(batchMetadata?.cashbackTxId ? [batchMetadata.cashbackTxId] : [])
+    ])
+  );
+
+  // 1. Cập nhật atomic các giao dịch chi tiêu và cashback được cấn trừ
+  const allTxIdsToSettle = Array.from(
+    new Set([...txIds, ...appliedCbIds, ...(createdCbId ? [createdCbId] : [])])
+  );
+  const CHUNK_SIZE = 450;
+  const nowTs = Date.now();
+
+  for (let i = 0; i < allTxIdsToSettle.length; i += CHUNK_SIZE) {
+    const chunk = allTxIdsToSettle.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(firestoreDb);
+    chunk.forEach((txId) => {
+      const txRef = doc(firestoreDb, `households/${householdId}/transactions`, txId);
+      batch.update(
+        txRef,
+        cleanFirestorePayload({
+          isSettled: true,
+          settledAt: actualDate,
+          settledBy,
+          settlementBatchId: batchId,
+          updatedAt: nowTs
+        })
+      );
+    });
+    await batch.commit();
+  }
+
+  // 2. Tạo bản ghi đợt quyết toán SettlementBatch
   try {
     const batchRef = doc(firestoreDb, `households/${householdId}/settlement_batches`, batchId);
     const rawAmount = batchMetadata?.amount || 0;
     const cbAmount = batchMetadata?.cashbackAmount || 0;
-    const netAmt = batchMetadata?.netAmount !== undefined ? batchMetadata.netAmount : Math.max(0, rawAmount - cbAmount);
+    const netAmt =
+      batchMetadata?.netAmount !== undefined
+        ? batchMetadata.netAmount
+        : Math.max(0, rawAmount - cbAmount);
 
-    await setDoc(batchRef, cleanFirestorePayload({
-      id: batchId,
-      householdId,
-      cardId,
-      cardName: batchMetadata?.cardName || '',
-      cardColor: batchMetadata?.cardColor || '#0F3D39',
-      last4Digits: batchMetadata?.last4Digits || '',
-      amount: rawAmount,
-      cashbackAmount: cbAmount > 0 ? cbAmount : undefined,
-      netAmount: cbAmount > 0 ? netAmt : undefined,
-      cashbackTxId: batchMetadata?.cashbackTxId,
-      txIds,
-      settledAt: actualDate,
-      settledBy,
-      createdAt: Date.now(),
-      txSnapshots: batchMetadata?.txSnapshots || []
-    }));
+    await setDoc(
+      batchRef,
+      cleanFirestorePayload({
+        id: batchId,
+        householdId,
+        cardId,
+        cardName: batchMetadata?.cardName || '',
+        cardColor: batchMetadata?.cardColor || '#0F3D39',
+        last4Digits: batchMetadata?.last4Digits || '',
+        amount: rawAmount,
+        cashbackAmount: cbAmount > 0 ? cbAmount : undefined,
+        netAmount: cbAmount > 0 ? netAmt : undefined,
+        cashbackTxId: createdCbId || batchMetadata?.cashbackTxId,
+        cashbackTxIds: allCbIds.length > 0 ? allCbIds : undefined,
+        appliedCashbackTxIds: appliedCbIds.length > 0 ? appliedCbIds : undefined,
+        createdCashbackTxId: createdCbId,
+        statementDate: batchMetadata?.statementDate,
+        cycleStartDate: batchMetadata?.cycleStartDate,
+        dueDate: batchMetadata?.dueDate,
+        mode: batchMetadata?.mode,
+        txIds,
+        settledAt: actualDate,
+        settledBy,
+        createdAt: Date.now(),
+        txSnapshots: batchMetadata?.txSnapshots || []
+      })
+    );
   } catch (err) {
     console.warn('Lỗi khi lưu settlement_batch vào Firestore:', err);
   }
 
-  // 2. Cập nhật các giao dịch quẹt thẻ với ngày quyết toán & batchId
-  const updatePromises = txIds.map((txId) => {
-    const txRef = doc(firestoreDb, `households/${householdId}/transactions`, txId);
-    return updateDoc(txRef, cleanFirestorePayload({
-      isSettled: true,
-      settledAt: actualDate,
-      settledBy,
-      settlementBatchId: batchId,
-      updatedAt: Date.now()
-    }));
-  });
-
-  await Promise.allSettled(updatePromises);
   return batchId;
 }
 
 /**
  * HOÀN TÁC ĐỢT QUYẾT TOÁN THẺ (UNDO BATCH SETTLEMENT)
- * Chuyển các giao dịch về trạng thái chờ quyết toán, xóa giao dịch cashback đi kèm (nếu có) và xóa batch
+ * - Khôi phục toàn bộ khoản chi + cashback có sẵn về isSettled: false
+ * - Chỉ xóa giao dịch cashback tự tạo lúc quyết toán
  */
 export async function undoSettlementBatch(
   householdId: string,
   batchId: string,
   txIds: string[],
-  cashbackTxId?: string
+  cashbackTxId?: string,
+  appliedCashbackTxIds?: string[],
+  createdCashbackTxId?: string
 ): Promise<void> {
   if (!db) throw new Error('Firestore chưa được khởi tạo');
   const firestoreDb = db;
 
-  // 1. Khôi phục các transactions về trạng thái chưa quyết toán
-  const updatePromises = txIds.map((txId) => {
-    const txRef = doc(firestoreDb, `households/${householdId}/transactions`, txId);
-    return updateDoc(txRef, {
-      isSettled: false,
-      settledAt: deleteField(),
-      settledBy: deleteField(),
-      settlementBatchId: deleteField(),
-      updatedAt: Date.now()
+  const appliedSet = new Set(appliedCashbackTxIds || []);
+  const autoCreatedCbId =
+    createdCashbackTxId ||
+    (cashbackTxId && !appliedSet.has(cashbackTxId) ? cashbackTxId : undefined);
+
+  const idsToRestore = Array.from(new Set([...txIds, ...(appliedCashbackTxIds || [])]));
+  const CHUNK_SIZE = 450;
+  const nowTs = Date.now();
+
+  for (let i = 0; i < idsToRestore.length; i += CHUNK_SIZE) {
+    const chunk = idsToRestore.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(firestoreDb);
+    chunk.forEach((txId) => {
+      const txRef = doc(firestoreDb, `households/${householdId}/transactions`, txId);
+      batch.update(txRef, {
+        isSettled: false,
+        settledAt: deleteField(),
+        settledBy: deleteField(),
+        settlementBatchId: deleteField(),
+        updatedAt: nowTs
+      });
     });
-  });
+    await batch.commit();
+  }
 
-  await Promise.allSettled(updatePromises);
-
-  // 2. Nếu đợt quyết toán có tạo giao dịch thu nhập Cashback, tự động thu hồi
-  if (cashbackTxId) {
+  if (autoCreatedCbId) {
     try {
-      const cbTxRef = doc(firestoreDb, `households/${householdId}/transactions`, cashbackTxId);
+      const cbTxRef = doc(firestoreDb, `households/${householdId}/transactions`, autoCreatedCbId);
       const cbSnap = await getDoc(cbTxRef);
       if (cbSnap.exists()) {
         const cbTx = { id: cbSnap.id, ...cbSnap.data() } as Transaction;
@@ -1345,7 +1423,6 @@ export async function undoSettlementBatch(
     }
   }
 
-  // 3. Xóa batch document nếu tồn tại (bỏ qua nếu là legacy batch)
   if (batchId && !batchId.startsWith('legacy_')) {
     try {
       const batchRef = doc(firestoreDb, `households/${householdId}/settlement_batches`, batchId);

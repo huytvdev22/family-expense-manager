@@ -75,6 +75,7 @@ export interface Transaction {
   settledBy?: 'Chồng' | 'Vợ'; // Ai là người chi tiền thanh toán sao kê thẻ
   settlementBatchId?: string; // ID đợt quyết toán liên kết
   isCashback?: boolean; // Đánh dấu giao dịch thu nhập là tiền hoàn (Cashback) từ thẻ tín dụng
+  applyToCardBalance?: boolean; // Có cấn trừ trực tiếp vào dư nợ kỳ thẻ hay không (mặc định true)
 }
 
 export type GoalType = 'DEBT_PAYOFF' | 'SAVINGS';
@@ -167,15 +168,40 @@ export interface CreditCard {
   updatedAt: number;
 }
 
+export type CardStatementCycleStatus = 'CLOSED' | 'CLOSING_TODAY' | 'OPEN';
+
+export interface CardStatementCycle {
+  cycleKey: string; // "YYYY-MM-DD" (trùng statementDate)
+  startDate: string; // "YYYY-MM-DD" (ngày bắt đầu kỳ, ngay sau ngày chốt kỳ trước)
+  statementDate: string; // "YYYY-MM-DD" (ngày chốt sao kê của kỳ này)
+  dueDate: string; // "YYYY-MM-DD" (hạn thanh toán của kỳ này)
+  status: CardStatementCycleStatus;
+  isClosed: boolean; // true nếu statementDate < today
+  expenseTxs: Transaction[];
+  grossAmount: number;
+  cashbackTxs: Transaction[]; // Chỉ gồm cashback thuộc đúng kỳ này
+  cashbackAmount: number;
+  netAmount: number; // Math.max(0, grossAmount - cashbackAmount)
+}
+
 export interface UnsettledCardGroup {
   card: CreditCard;
-  statementTxs: Transaction[];
-  statementAmount: number;
-  nextCycleTxs: Transaction[];
-  nextCycleAmount: number;
-  transactions: Transaction[]; // Toàn bộ giao dịch quẹt thẻ chưa tất toán
-  totalAmount: number; // Tổng dư nợ thẻ (statementAmount + nextCycleAmount)
-  currentDueDate: string; // Hạn sao kê kỳ này
+  cycles: CardStatementCycle[]; // Danh sách từng kỳ sao kê độc lập (cũ -> mới)
+  closedCycles: CardStatementCycle[]; // Các kỳ đã chốt (statementDate < today)
+  openCycles: CardStatementCycle[]; // Các kỳ chưa chốt hoặc chốt hôm nay (statementDate >= today)
+  unmatchedCashbackTxs: Transaction[]; // Cashback chưa tất toán nhưng kỳ đó không còn khoản chi (không trừ sang kỳ khác)
+  currentStatementDate: string; // Ngày chốt sao kê của kỳ đã chốt gần nhất
+  nextStatementDate: string; // Ngày chốt sao kê của kỳ đang tích lũy
+  statementTxs: Transaction[]; // Toàn bộ giao dịch chi tiêu thuộc các kỳ đã chốt
+  statementAmount: number; // Tổng thực trả của các kỳ đã chốt (sum closedCycles.netAmount)
+  nextCycleTxs: Transaction[]; // Toàn bộ giao dịch chi tiêu thuộc các kỳ chưa chốt
+  nextCycleAmount: number; // Tổng thực trả của các kỳ chưa chốt (sum openCycles.netAmount)
+  transactions: Transaction[]; // Toàn bộ giao dịch chi tiêu quẹt thẻ chưa tất toán
+  unsettledCashbackTxs: Transaction[]; // Toàn bộ cashback gắn với các kỳ chưa tất toán + unmatched
+  totalGrossAmount: number; // Tổng chi tiêu gốc (sum cycles.grossAmount)
+  totalCashbackAmount: number; // Tổng cashback được cấn trừ trong các kỳ (sum cycles.cashbackAmount)
+  totalAmount: number; // Tổng dư nợ thẻ ròng (statementAmount + nextCycleAmount)
+  currentDueDate: string; // Hạn sao kê kỳ đã chốt ưu tiên
   nextDueDate: string; // Hạn sao kê kỳ kế tiếp
 }
 
@@ -228,6 +254,13 @@ export interface SettlementBatch {
   cashbackAmount?: number; // Tiền hoàn thẻ (Cashback) được khấu trừ trong đợt quyết toán
   netAmount?: number; // Số tiền thực trả sau khi trừ cashback (amount - cashbackAmount)
   cashbackTxId?: string; // ID giao dịch thu nhập Cashback được tạo tự động (nếu có)
+  cashbackTxIds?: string[]; // Toàn bộ ID giao dịch cashback gắn với đợt quyết toán
+  appliedCashbackTxIds?: string[]; // Các ID giao dịch cashback có sẵn được cấn trừ vào đợt này
+  createdCashbackTxId?: string; // ID giao dịch cashback mới tạo ngay lúc quyết toán
+  statementDate?: string; // Ngày chốt sao kê của kỳ quyết toán ("YYYY-MM-DD")
+  cycleStartDate?: string; // Ngày bắt đầu kỳ quyết toán ("YYYY-MM-DD")
+  dueDate?: string; // Hạn thanh toán của kỳ quyết toán ("YYYY-MM-DD")
+  mode?: 'CYCLE' | 'STATEMENT_ONLY' | 'ALL'; // Chế độ quyết toán
   txIds: string[];
   settledAt: string; // Ngày quyết toán ("YYYY-MM-DD")
   settledBy: 'Chồng' | 'Vợ'; // Người quyết toán

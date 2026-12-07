@@ -417,7 +417,11 @@ export const CardManagerModal: React.FC<CardManagerModalProps> = ({ isOpen, onCl
                   className="w-full font-mono font-bold text-[#0F3D39] focus:outline-none text-right pr-1 bg-transparent"
                   required
                 />
-                <span className="text-[#78716C] text-[11px] shrink-0">hàng tháng (tháng kế tiếp)</span>
+                <span className="text-[#78716C] text-[11px] shrink-0">
+                  {Number(paymentDueDay || 5) > Number(statementDay || 20)
+                    ? 'hàng tháng (cùng tháng với ngày chốt)'
+                    : 'hàng tháng (tháng kế tiếp)'}
+                </span>
               </div>
             </div>
           ) : (
@@ -468,15 +472,21 @@ export const CardManagerModal: React.FC<CardManagerModalProps> = ({ isOpen, onCl
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px] pt-1.5 border-t border-[#E6E2DA]">
               <div className="bg-white p-2.5 rounded-xl border border-[#E6E2DA]/80 shadow-2xs">
-                <span className="text-[#78716C] block text-[10px] uppercase font-semibold">Kỳ chốt vừa qua</span>
+                <span className="text-[#78716C] block text-[10px] uppercase font-semibold">Kỳ chốt trước đó</span>
                 <span className="font-mono font-bold text-[#1C1917] block mt-0.5">{formatDisplayDate(previewCycle.currentStatementDate)}</span>
+                <span className="text-[10px] text-[#78716C] block mt-0.5">
+                  GD: {formatDisplayDate(previewCycle.currentCycleStartDate)} – {formatDisplayDate(previewCycle.currentStatementDate)}
+                </span>
                 <span className="text-[10px] text-[#B45309] block mt-1 font-semibold">
                   ➔ Hạn trả: {formatDisplayDate(previewCycle.currentDueDate)}
                 </span>
               </div>
               <div className="bg-white p-2.5 rounded-xl border border-[#E6E2DA]/80 shadow-2xs">
-                <span className="text-[#78716C] block text-[10px] uppercase font-semibold">Kỳ chốt kế tiếp</span>
+                <span className="text-[#78716C] block text-[10px] uppercase font-semibold">Kỳ hiện tại / kế tiếp</span>
                 <span className="font-mono font-bold text-[#1C1917] block mt-0.5">{formatDisplayDate(previewCycle.nextStatementDate)}</span>
+                <span className="text-[10px] text-[#78716C] block mt-0.5">
+                  GD: {formatDisplayDate(previewCycle.nextCycleStartDate)} – {formatDisplayDate(previewCycle.nextStatementDate)}
+                </span>
                 <span className="text-[10px] text-[#059669] block mt-1 font-semibold">
                   ➔ Hạn trả: {formatDisplayDate(previewCycle.nextDueDate)}
                 </span>

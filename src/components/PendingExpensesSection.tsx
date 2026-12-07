@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Plus,
   History,
+  Gift,
   Sparkles
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -49,8 +50,16 @@ export const PendingExpensesSection: React.FC = () => {
   // Modal chỉnh sửa khoản quẹt thẻ tín dụng
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
-  // Bottom Sheet quyết toán thẻ tín dụng
-  const [settlingGroup, setSettlingGroup] = useState<UnsettledCardGroup | null>(null);
+  // Bottom Sheet quyết toán thẻ tín dụng (lưu cardId & cycleKey để luôn lấy dữ liệu realtime)
+  const [settlingTarget, setSettlingTarget] = useState<{ cardId: string; cycleKey?: string } | null>(null);
+  const settlingGroup = settlingTarget
+    ? unsettledCardExpenses.find((g) => g.card.id === settlingTarget.cardId) || null
+    : null;
+
+  const formatShortDM = (ymd: string) => {
+    if (!ymd || ymd.length < 10) return ymd;
+    return `${ymd.slice(8, 10)}/${ymd.slice(5, 7)}`;
+  };
 
   // Modal quản lý thẻ tín dụng
   const [isCardManagerOpen, setIsCardManagerOpen] = useState<boolean>(false);
@@ -98,12 +107,13 @@ export const PendingExpensesSection: React.FC = () => {
 
   const handleOpenSettleSheet = (
     e: React.MouseEvent,
-    group: UnsettledCardGroup
+    group: UnsettledCardGroup,
+    cycleKey?: string
   ) => {
     e.stopPropagation();
     playActionClick();
     triggerHaptic(10);
-    setSettlingGroup(group);
+    setSettlingTarget({ cardId: group.card.id, cycleKey });
   };
 
   const hasCreditCards = activeCreditCards.length > 0;
@@ -159,6 +169,53 @@ export const PendingExpensesSection: React.FC = () => {
             className="text-[#A8A29E] hover:text-[#0F3D39] p-1 rounded-lg hover:bg-[#F5F3EF] opacity-70 group-hover:opacity-100 transition-all cursor-pointer"
             title="Chỉnh sửa khoản quẹt thẻ"
             aria-label="Chỉnh sửa"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  // Render một dòng hoàn tiền (Cashback) từ thẻ tín dụng
+  const renderCardCashbackRow = (tx: Transaction, badgeText = 'Cấn trừ kỳ này') => {
+    return (
+      <div
+        key={tx.id}
+        onClick={() => handleOpenTransaction(tx)}
+        className="py-2 px-2 -mx-1 rounded-xl flex items-center justify-between gap-2 text-xs bg-[#ECFDF5]/60 hover:bg-[#ECFDF5] transition-all cursor-pointer group select-none"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 border border-[#A7F3D0] bg-white text-[#059669] shadow-2xs">
+            <Gift className="w-3.5 h-3.5" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <p className="font-semibold text-[#065F46] truncate">
+                {tx.note || 'Hoàn tiền (Cashback)'}
+              </p>
+              <span className="text-[9px] px-1.5 py-0.2 rounded-md bg-white text-[#059669] font-bold border border-[#A7F3D0] shrink-0">
+                {badgeText}
+              </span>
+            </div>
+            <p className="text-[10px] text-[#047857]/80 font-mono mt-0.5">
+              {formatDisplayDate(tx.date)} • {tx.paidBy} nhận
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="font-mono font-bold text-[#059669] tabular-nums">
+            -{formatVND(tx.amount)}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenTransaction(tx);
+            }}
+            className="text-[#059669]/60 hover:text-[#059669] p-1 rounded-lg hover:bg-white transition-all cursor-pointer"
+            title="Chỉnh sửa khoản hoàn tiền"
+            aria-label="Chỉnh sửa hoàn tiền"
           >
             <Pencil className="w-3.5 h-3.5" />
           </button>
@@ -291,13 +348,31 @@ export const PendingExpensesSection: React.FC = () => {
 
             <div className="space-y-2">
               {unsettledCardExpenses.map((group) => {
-                const { card, statementTxs, statementAmount, nextCycleTxs, nextCycleAmount, transactions: cardTxs, totalAmount, currentDueDate, nextDueDate } = group;
+                const {
+                  card,
+                  cycles,
+                  closedCycles,
+                  openCycles,
+                  unmatchedCashbackTxs,
+                  statementTxs,
+                  statementAmount,
+                  nextCycleTxs,
+                  nextCycleAmount,
+                  totalAmount
+                } = group;
                 const isExpanded = Boolean(expandedCardIds[card.id]);
-                const activeDueDate = statementAmount > 0 ? currentDueDate : nextDueDate;
-                const dueBadge = formatDueDateBadge(activeDueDate);
-                const hasStatementDue = statementAmount > 0;
+                const firstClosed = closedCycles[0];
+                const firstOpen = openCycles[0];
+                const hasClosedDue = closedCycles.length > 0 && statementAmount > 0;
+                const hasClosedZero = closedCycles.length > 0 && statementAmount === 0;
+                const hasOpenCycles = openCycles.length > 0;
+                const hasAnyExpenses = cycles.length > 0;
+                const hasUnmatchedCashback = unmatchedCashbackTxs.length > 0;
                 const hasAnyBalance = totalAmount > 0;
                 const cardCashback = cardCashbackByCardId[card.id] || 0;
+
+                const closedDueBadge = firstClosed ? formatDueDateBadge(firstClosed.dueDate) : null;
+                const primaryDisplayAmount = closedCycles.length > 0 ? statementAmount : nextCycleAmount;
 
                 return (
                   <div
@@ -331,29 +406,56 @@ export const PendingExpensesSection: React.FC = () => {
                                 🎁 +{displayAmount(cardCashback)}
                               </span>
                             )}
+                            {cycles.length > 1 && (
+                              <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md bg-[#F5F3EF] text-[#78716C] border border-[#E6E2DA]">
+                                {cycles.length} kỳ
+                              </span>
+                            )}
                           </div>
 
                           {/* Badge Hạn sao kê & Dòng phụ kỳ tới */}
                           <div className="flex flex-wrap items-center gap-1.5 mt-0.5 min-w-0">
-                            <span
-                              className={`text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 ${
-                                dueBadge.status === 'OVERDUE'
-                                  ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FCA5A5]'
-                                  : dueBadge.status === 'DUE_SOON'
-                                  ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
-                                  : 'bg-[#FAF9F6] text-[#78716C] border border-[#E6E2DA]'
-                              }`}
-                            >
-                              <Calendar className="w-2.5 h-2.5 shrink-0" />
-                              <span className="truncate">
-                                <span className="hidden sm:inline">Hạn: {formatDisplayDate(activeDueDate)} • </span>
-                                {dueBadge.label}
+                            {hasClosedDue && firstClosed && closedDueBadge ? (
+                              <span
+                                className={`text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 ${
+                                  closedDueBadge.status === 'OVERDUE'
+                                    ? 'bg-[#FEF2F2] text-[#B91C1C] border border-[#FCA5A5]'
+                                    : closedDueBadge.status === 'DUE_SOON'
+                                    ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                                    : 'bg-[#FAF9F6] text-[#78716C] border border-[#E6E2DA]'
+                                }`}
+                              >
+                                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">
+                                  Hạn {formatShortDM(firstClosed.dueDate)} • {closedDueBadge.label}
+                                </span>
                               </span>
-                            </span>
+                            ) : hasClosedZero && firstClosed ? (
+                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">
+                                  Cashback bù đủ kỳ chốt {formatShortDM(firstClosed.statementDate)}
+                                </span>
+                              </span>
+                            ) : hasOpenCycles && firstOpen ? (
+                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 bg-[#FAF9F6] text-[#0F3D39] border border-[#E6E2DA]">
+                                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">
+                                  {firstOpen.status === 'CLOSING_TODAY'
+                                    ? `Chốt hôm nay ${formatShortDM(firstOpen.statementDate)} • Hạn ${formatShortDM(firstOpen.dueDate)}`
+                                    : `Chốt ${formatShortDM(firstOpen.statementDate)} • Chưa chốt`}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-[10px] font-medium px-1.5 py-0.2 rounded-md font-mono flex items-center gap-1 min-w-0 bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">Đã tất toán</span>
+                              </span>
+                            )}
 
-                            {nextCycleAmount > 0 && statementAmount > 0 && (
+                            {nextCycleAmount > 0 && closedCycles.length > 0 && (
                               <span className="text-[10px] text-[#78716C] font-mono hidden sm:inline">
-                                (+{displayAmount(nextCycleAmount)} kỳ tới)
+                                (+{displayAmount(nextCycleAmount)} kỳ hiện tại)
                               </span>
                             )}
                           </div>
@@ -364,19 +466,25 @@ export const PendingExpensesSection: React.FC = () => {
                       <div className="flex items-center gap-2 shrink-0">
                         <div className="text-right">
                           <span
-                            title={formatVND(hasStatementDue ? statementAmount : nextCycleAmount)}
+                            title={formatVND(primaryDisplayAmount)}
                             className={`text-xs sm:text-sm font-bold font-mono tabular-nums block ${
-                              hasStatementDue
+                              hasClosedDue
                                 ? 'text-[#B45309]'
                                 : hasAnyBalance
                                 ? 'text-[#0F3D39]'
                                 : 'text-[#059669]'
                             }`}
                           >
-                            {displayAmount(hasStatementDue ? statementAmount : nextCycleAmount)}
+                            {displayAmount(primaryDisplayAmount)}
                           </span>
                           <p className="text-[9px] text-[#A8A29E]">
-                            {hasStatementDue ? `${statementTxs.length} khoản sao kê` : hasAnyBalance ? `${nextCycleTxs.length} quẹt kỳ tới` : 'Đã tất toán'}
+                            {closedCycles.length > 0
+                              ? `${statementTxs.length} khoản đã chốt`
+                              : hasOpenCycles
+                              ? `${nextCycleTxs.length} khoản kỳ này`
+                              : hasUnmatchedCashback
+                              ? `${unmatchedCashbackTxs.length} hoàn kỳ khác`
+                              : 'Đã tất toán'}
                           </p>
                         </div>
 
@@ -387,65 +495,133 @@ export const PendingExpensesSection: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Danh sách các khoản quẹt thẻ con: Phân chia 2 nhóm kỳ sao kê */}
+                    {/* Danh sách từng kỳ sao kê độc lập (Multi-Cycle) */}
                     {isExpanded && (
-                      <div className="border-t border-[#F5F3EF] bg-[#FAF9F6]/80 px-3 py-2.5 animate-in fade-in duration-150 space-y-2.5">
-                        {cardTxs.length === 0 ? (
+                      <div className="border-t border-[#F5F3EF] bg-[#FAF9F6]/80 px-3 py-2.5 animate-in fade-in duration-150 space-y-3">
+                        {!hasAnyExpenses && !hasUnmatchedCashback ? (
                           <div className="py-2.5 text-center flex items-center justify-center gap-1.5 text-xs text-[#059669] font-medium">
                             <CheckCircle2 className="w-4 h-4" />
                             <span>Thẻ đã được tất toán toàn bộ</span>
                           </div>
                         ) : (
                           <>
-                            {/* NHÓM 1: KỲ SAO KÊ ĐẾN HẠN ĐỢT NÀY */}
-                            {statementTxs.length > 0 && (
-                              <div>
-                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60">
-                                  <span className="text-[10px] font-bold text-[#B45309] uppercase tracking-wider flex items-center gap-1">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#B45309]" />
-                                    Kỳ sao kê đến hạn ({formatDisplayDate(currentDueDate)})
-                                  </span>
-                                  <span className="text-[10px] font-mono font-bold text-[#B45309]">
-                                    {displayAmount(statementAmount)}
-                                  </span>
-                                </div>
-                                <div className="divide-y divide-[#F5F3EF]">
-                                  {statementTxs.map(renderCardTxRow)}
-                                </div>
-                              </div>
-                            )}
+                            {cycles.map((cycle) => {
+                              const cycleDueBadge = formatDueDateBadge(cycle.dueDate);
+                              const isClosedCycle = cycle.isClosed;
 
-                            {/* NHÓM 2: KỲ TÍCH LŨY KẾ TIẾP (CHƯA CHỐT SAO KÊ) */}
-                            {nextCycleTxs.length > 0 && (
-                              <div className={statementTxs.length > 0 ? "pt-2 border-t border-[#E6E2DA]/60" : ""}>
-                                <div className="flex items-center justify-between pb-1 mb-1 border-b border-[#E6E2DA]/60">
-                                  <span className="text-[10px] font-bold text-[#0F3D39] uppercase tracking-wider flex items-center gap-1">
-                                    <Clock className="w-3 h-3 text-[#0F3D39]" />
-                                    Kỳ kế tiếp ({formatDisplayDate(nextDueDate)}) • Chưa chốt
-                                  </span>
-                                  <span className="text-[10px] font-mono font-bold text-[#0F3D39]">
-                                    {displayAmount(nextCycleAmount)}
-                                  </span>
-                                </div>
-                                <div className="divide-y divide-[#F5F3EF]">
-                                  {nextCycleTxs.map(renderCardTxRow)}
-                                </div>
-                              </div>
-                            )}
-
-                            {/* Nút Quyết toán thẻ đặt ở chân danh sách chi tiết */}
-                            {hasAnyBalance && (
-                              <div className="pt-2 border-t border-[#E6E2DA]/60">
-                                <button
-                                  type="button"
-                                  onClick={(e) => handleOpenSettleSheet(e, group)}
-                                  className="w-full min-h-[40px] py-2.5 px-3 rounded-xl bg-[#0F3D39] hover:bg-[#134E48] text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-all shadow-2xs cursor-pointer active:scale-[0.99]"
+                              return (
+                                <div
+                                  key={cycle.cycleKey}
+                                  className="rounded-xl border border-[#E6E2DA]/80 bg-white p-2.5 space-y-2 shadow-2xs"
                                 >
-                                  <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                                  <span>
-                                    Quyết toán thẻ {card.name} ({formatVND(hasStatementDue ? statementAmount : nextCycleAmount)})
+                                  {/* Tiêu đề kỳ sao kê 2 dòng rõ ràng, chống đè chữ */}
+                                  <div className="pb-1.5 border-b border-[#F5F3EF] space-y-1">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        {isClosedCycle ? (
+                                          <span className="w-2 h-2 rounded-full bg-[#B45309] shrink-0" />
+                                        ) : (
+                                          <Clock className="w-3 h-3 text-[#0F3D39] shrink-0" />
+                                        )}
+                                        <span
+                                          className={`text-[11px] font-bold tracking-tight ${
+                                            isClosedCycle ? 'text-[#B45309]' : 'text-[#0F3D39]'
+                                          }`}
+                                        >
+                                          {isClosedCycle
+                                            ? `Kỳ chốt ${formatDisplayDate(cycle.statementDate)}`
+                                            : cycle.status === 'CLOSING_TODAY'
+                                            ? `Kỳ chốt hôm nay (${formatShortDM(cycle.statementDate)})`
+                                            : `Kỳ ${formatShortDM(cycle.startDate)} – ${formatShortDM(cycle.statementDate)}`}
+                                        </span>
+
+                                        {isClosedCycle ? (
+                                          cycle.netAmount > 0 ? (
+                                            <span
+                                              className={`text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md border ${
+                                                cycleDueBadge.status === 'OVERDUE'
+                                                  ? 'bg-[#FEF2F2] text-[#B91C1C] border-[#FCA5A5]'
+                                                  : cycleDueBadge.status === 'DUE_SOON'
+                                                  ? 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
+                                                  : 'bg-[#FAF9F6] text-[#78716C] border-[#E6E2DA]'
+                                              }`}
+                                            >
+                                              {cycleDueBadge.label}
+                                            </span>
+                                          ) : (
+                                            <span className="text-[9px] font-mono font-bold px-1.5 py-0.2 rounded-md bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]">
+                                              Hoàn bù đủ
+                                            </span>
+                                          )
+                                        ) : (
+                                          <span className="text-[9px] font-mono font-semibold px-1.5 py-0.2 rounded-md bg-[#F5F3EF] text-[#78716C] border border-[#E6E2DA]">
+                                            {cycle.status === 'CLOSING_TODAY' ? 'Chốt hôm nay' : 'Chưa chốt'}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      <span
+                                        className={`text-xs font-mono font-bold shrink-0 tabular-nums ${
+                                          isClosedCycle ? 'text-[#B45309]' : 'text-[#0F3D39]'
+                                        }`}
+                                      >
+                                        {formatVND(cycle.netAmount)}
+                                      </span>
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-2 text-[10px] text-[#78716C] flex-wrap">
+                                      <span className="font-mono">
+                                        GD: {formatShortDM(cycle.startDate)} – {formatDisplayDate(cycle.statementDate)} • Hạn {formatDisplayDate(cycle.dueDate)}
+                                      </span>
+                                      {cycle.cashbackAmount > 0 && (
+                                        <span className="font-mono font-semibold text-[#059669] shrink-0">
+                                          Chi {displayAmount(cycle.grossAmount)} − Hoàn {displayAmount(cycle.cashbackAmount)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  {/* Danh sách giao dịch chi tiêu & cashback của đúng kỳ này */}
+                                  <div className="divide-y divide-[#F5F3EF]">
+                                    {cycle.expenseTxs.map(renderCardTxRow)}
+                                    {cycle.cashbackTxs.map((cb) => renderCardCashbackRow(cb))}
+                                  </div>
+
+                                  {/* Nút Quyết toán đích danh cho từng kỳ */}
+                                  <div className="pt-1.5 border-t border-[#F5F3EF]">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleOpenSettleSheet(e, group, cycle.cycleKey)}
+                                      className={`w-full min-h-[38px] py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 flex-wrap text-center leading-tight transition-all cursor-pointer active:scale-[0.99] ${
+                                        isClosedCycle
+                                          ? 'bg-[#0F3D39] hover:bg-[#134E48] text-white shadow-2xs'
+                                          : 'bg-[#FAF9F6] hover:bg-[#E7EFEF] text-[#0F3D39] border border-[#0F3D39]/30'
+                                      }`}
+                                    >
+                                      <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                                      <span>
+                                        {isClosedCycle
+                                          ? `Quyết toán kỳ ${formatShortDM(cycle.statementDate)} (${formatVND(cycle.netAmount)})`
+                                          : `Trả trước kỳ ${formatShortDM(cycle.statementDate)} (${formatVND(cycle.netAmount)})`}
+                                      </span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+
+                            {/* Các khoản hoàn tiền thuộc kỳ không còn chi tiêu (tách biệt, không trừ nhầm sang kỳ khác) */}
+                            {hasUnmatchedCashback && (
+                              <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/40 p-2.5 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#A7F3D0]/60">
+                                  <span className="text-[10px] font-bold text-[#065F46] uppercase tracking-wider flex items-center gap-1">
+                                    <Gift className="w-3 h-3 text-[#059669] shrink-0" />
+                                    <span>Hoàn tiền kỳ khác ({unmatchedCashbackTxs.length}) • Không trừ vào kỳ trên</span>
                                   </span>
-                                </button>
+                                </div>
+                                <div className="divide-y divide-[#A7F3D0]/40">
+                                  {unmatchedCashbackTxs.map((cb) => renderCardCashbackRow(cb, 'Kỳ khác'))}
+                                </div>
                               </div>
                             )}
                           </>
@@ -579,12 +755,13 @@ export const PendingExpensesSection: React.FC = () => {
       {settlingGroup && (
         <SettleCreditCardBottomSheet
           isOpen={Boolean(settlingGroup)}
-          onClose={() => setSettlingGroup(null)}
+          onClose={() => setSettlingTarget(null)}
           card={settlingGroup.card}
           group={settlingGroup}
+          initialCycleKey={settlingTarget?.cycleKey}
           transactions={settlingGroup.transactions}
           totalAmount={settlingGroup.totalAmount}
-          dueDate={settlingGroup.statementAmount > 0 ? settlingGroup.currentDueDate : settlingGroup.nextDueDate}
+          dueDate={settlingGroup.closedCycles[0]?.dueDate || settlingGroup.currentDueDate}
         />
       )}
 
