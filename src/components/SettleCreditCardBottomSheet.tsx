@@ -33,32 +33,34 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
   const [paidBy, setPaidBy] = useState<'Chồng' | 'Vợ'>('Chồng');
   const [paidDate, setPaidDate] = useState<string>(getLocalDateString());
   const [settleMode, setSettleMode] = useState<'STATEMENT_ONLY' | 'ALL'>('STATEMENT_ONLY');
+  const [includeNextCycleCashback, setIncludeNextCycleCashback] = useState<boolean>(false);
   const [cashbackRaw, setCashbackRaw] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
-    if (card) {
+    if (card && isOpen) {
       setPaidBy(userRole || 'Chồng');
       setPaidDate(getLocalDateString());
       setCashbackRaw('');
-      // Nếu có nợ sao kê kỳ này thì mặc định chọn STATEMENT_ONLY, nếu không thì chọn ALL
-      if (group && group.statementAmount > 0) {
+      setIncludeNextCycleCashback(false);
+      // Nếu có giao dịch trong kỳ sao kê đến hạn -> mặc định chỉ chốt kỳ đó, bảo vệ kỳ kế tiếp
+      if (group && group.statementTxs.length > 0) {
         setSettleMode('STATEMENT_ONLY');
       } else {
         setSettleMode('ALL');
       }
     }
-  }, [card, userRole, group, isOpen]);
+  }, [card?.id, userRole, isOpen]);
 
   if (!card) return null;
 
-  const hasStatementDebt = (group?.statementAmount ?? 0) > 0;
-  const hasNextCycleDebt = (group?.nextCycleAmount ?? 0) > 0;
-  const showModeSelector = Boolean(group && hasStatementDebt && hasNextCycleDebt);
+  const hasStatementTxs = (group?.statementTxs.length ?? 0) > 0;
+  const hasNextCycleTxs = (group?.nextCycleTxs.length ?? 0) > 0;
+  const showModeSelector = Boolean(group && hasStatementTxs && hasNextCycleTxs);
 
-  const activeAmount = settleMode === 'STATEMENT_ONLY' && group
-    ? group.statementAmount
-    : (group?.totalAmount ?? totalAmount);
+  const grossAmount = settleMode === 'STATEMENT_ONLY' && group
+    ? group.statementGrossAmount
+    : (group?.totalGrossAmount ?? totalAmount);
 
   const activeTxs = settleMode === 'STATEMENT_ONLY' && group
     ? group.statementTxs
@@ -66,24 +68,39 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
 
   const activeDueDate = settleMode === 'STATEMENT_ONLY' && group
     ? group.currentDueDate
-    : (group?.statementAmount ? group.currentDueDate : group?.nextDueDate || dueDate);
+    : (hasStatementTxs && group ? group.currentDueDate : group?.nextDueDate || dueDate);
 
-  const cashbackAmount = parseInt(cashbackRaw.replace(/\D/g, ''), 10) || 0;
-  const netAmount = Math.max(0, activeAmount - cashbackAmount);
+  const appliedCashbackTxs = group
+    ? settleMode === 'ALL' || includeNextCycleCashback
+      ? group.unsettledCashbackTxs
+      : group.statementCashbackTxs
+    : [];
+
+  const appliedCashbackAmount = appliedCashbackTxs.reduce((sum, t) => sum + t.amount, 0);
+  const extraCashbackAmount = parseInt(cashbackRaw.replace(/\D/g, ''), 10) || 0;
+  const totalCashbackApplied = appliedCashbackAmount + extraCashbackAmount;
+  const netAmount = Math.max(0, grossAmount - totalCashbackApplied);
 
   const handleCashbackInput = (val: string) => {
     const digits = val.replace(/\D/g, '');
     setCashbackRaw(digits);
   };
 
-  const formattedCashbackInput = cashbackAmount > 0
-    ? new Intl.NumberFormat('vi-VN').format(cashbackAmount)
+  const formattedCashbackInput = extraCashbackAmount > 0
+    ? new Intl.NumberFormat('vi-VN').format(extraCashbackAmount)
     : '';
 
   const handleConfirm = async () => {
     try {
       setIsSubmitting(true);
-      await settleCard(card.id, paidBy, settleMode, paidDate, cashbackAmount > 0 ? cashbackAmount : undefined);
+      await settleCard(
+        card.id,
+        paidBy,
+        settleMode,
+        paidDate,
+        extraCashbackAmount > 0 ? extraCashbackAmount : undefined,
+        appliedCashbackTxs.map((t) => t.id)
+      );
       onClose();
     } catch (err) {
       console.error('Lỗi khi quyết toán thẻ:', err);
@@ -130,9 +147,9 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
             <span className="truncate">
               {isSubmitting
                 ? 'Đang quyết toán...'
-                : cashbackAmount > 0
+                : totalCashbackApplied > 0
                 ? `Xác nhận trả (${formatVND(netAmount)})`
-                : `Xác nhận đã trả (${formatVND(activeAmount)})`}
+                : `Xác nhận đã trả (${formatVND(grossAmount)})`}
             </span>
           </button>
         </div>
@@ -160,7 +177,7 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
 
           <div className="my-1">
             <p className="text-[11px] opacity-80 uppercase tracking-wider">
-              {cashbackAmount > 0
+              {totalCashbackApplied > 0
                 ? 'Số tiền thực trả (Sau khi trừ Cashback)'
                 : settleMode === 'STATEMENT_ONLY'
                 ? 'Dư nợ sao kê đến hạn cần thanh toán'
@@ -170,11 +187,11 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
               {formatVND(netAmount)}
             </p>
 
-            {cashbackAmount > 0 && (
-              <div className="flex items-center gap-2 mt-1.5 text-[11px] font-mono">
-                <span className="opacity-75 line-through">{formatVND(activeAmount)}</span>
+            {totalCashbackApplied > 0 && (
+              <div className="flex items-center gap-2 mt-1.5 text-[11px] font-mono flex-wrap">
+                <span className="opacity-75 line-through">{formatVND(grossAmount)}</span>
                 <span className="bg-[#059669] text-white px-2 py-0.5 rounded-md font-bold">
-                  🎁 Hoàn tiền: -{formatVND(cashbackAmount)}
+                  🎁 Hoàn tiền: -{formatVND(totalCashbackApplied)}
                 </span>
               </div>
             )}
@@ -232,14 +249,48 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
           </div>
         )}
 
-        {/* Khối nhập Tiền hoàn thẻ / Cashback kỳ này */}
+        {/* Khối Tiền hoàn thẻ / Cashback kỳ này */}
         <div className="bg-[#FAF9F6] border border-[#E6E2DA] rounded-2xl p-3 space-y-2.5">
+          {appliedCashbackTxs.length > 0 && (
+            <div className="bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-bold text-[#065F46]">
+                <span className="flex items-center gap-1">
+                  <Gift className="w-3.5 h-3.5 text-[#059669]" />
+                  Hoàn tiền đã ghi nhận được cấn trừ ({appliedCashbackTxs.length})
+                </span>
+                <span className="font-mono">-{formatVND(appliedCashbackAmount)}</span>
+              </div>
+              <div className="space-y-1 max-h-24 overflow-y-auto">
+                {appliedCashbackTxs.map((cb) => (
+                  <div key={cb.id} className="flex items-center justify-between text-[10px] text-[#047857]">
+                    <span className="truncate pr-2">• {cb.note || 'Hoàn tiền thẻ'} ({formatDisplayDate(cb.date)})</span>
+                    <span className="font-mono font-bold shrink-0">-{formatVND(cb.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {settleMode === 'STATEMENT_ONLY' && (group?.nextCycleCashbackTxs.length ?? 0) > 0 && (
+            <label className="flex items-start gap-2 text-[11px] text-[#0F3D39] bg-white border border-[#E6E2DA] rounded-xl p-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeNextCycleCashback}
+                onChange={(e) => setIncludeNextCycleCashback(e.target.checked)}
+                className="mt-0.5 accent-[#059669] cursor-pointer"
+              />
+              <span>
+                Gộp thêm <strong>{formatVND(group!.nextCycleCashbackTxs.reduce((s, t) => s + t.amount, 0))}</strong> hoàn tiền phát sinh sau ngày chốt sao kê để trừ luôn vào đợt này
+              </span>
+            </label>
+          )}
+
           <div className="flex items-center justify-between">
             <label className="text-[11px] font-bold text-[#0F3D39] uppercase tracking-wider flex items-center gap-1.5">
               <Gift className="w-3.5 h-3.5 text-[#059669]" />
-              <span>Tiền hoàn thẻ / Cashback kỳ này (Tùy chọn)</span>
+              <span>Thêm hoàn tiền mới phát sinh (nếu chưa ghi nhận)</span>
             </label>
-            {cashbackAmount > 0 && (
+            {extraCashbackAmount > 0 && (
               <button
                 type="button"
                 onClick={() => {
@@ -260,7 +311,7 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
               inputMode="numeric"
               value={formattedCashbackInput}
               onChange={(e) => handleCashbackInput(e.target.value)}
-              placeholder="Nhập số tiền ngân hàng hoàn (VD: 300.000)"
+              placeholder="Chỉ nhập nếu có cashback mới chưa ghi vào sổ..."
               className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#E6E2DA] bg-white text-xs font-mono font-bold text-[#059669] placeholder:font-sans placeholder:font-normal placeholder:text-[#A8A29E] focus:outline-none focus:border-[#059669] transition-colors"
             />
             <span className="absolute right-3.5 text-xs font-mono font-bold text-[#78716C] pointer-events-none">
@@ -280,7 +331,7 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
                   setCashbackRaw(String(preset));
                 }}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-all cursor-pointer ${
-                  cashbackAmount === preset
+                  extraCashbackAmount === preset
                     ? 'bg-[#059669] text-white border-[#059669] shadow-2xs'
                     : 'bg-white text-[#78716C] border-[#E6E2DA] hover:border-[#059669] hover:text-[#059669]'
                 }`}
@@ -290,9 +341,15 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
             ))}
           </div>
 
-          {cashbackAmount > 0 && (
+          {extraCashbackAmount > 0 && (
             <p className="text-[11px] text-[#059669] font-medium leading-relaxed">
-              ✓ Hệ thống sẽ tự động ghi nhận <strong>+{formatVND(cashbackAmount)}</strong> vào danh mục <strong>Hoàn tiền & Ưu đãi thẻ</strong> trong tháng này.
+              ✓ Hệ thống sẽ tạo thêm giao dịch thu nhập <strong>+{formatVND(extraCashbackAmount)}</strong> vào danh mục <strong>Hoàn tiền & Ưu đãi thẻ</strong> và cấn trừ vào đợt này.
+            </p>
+          )}
+
+          {totalCashbackApplied > grossAmount && grossAmount > 0 && (
+            <p className="text-[11px] text-[#B45309] font-medium leading-relaxed">
+              ⚠️ Tổng tiền hoàn ({formatVND(totalCashbackApplied)}) lớn hơn tổng chi tiêu đợt này ({formatVND(grossAmount)}), số tiền thực trả được tính là 0 ₫.
             </p>
           )}
         </div>
@@ -372,7 +429,7 @@ export const SettleCreditCardBottomSheet: React.FC<SettleCreditCardBottomSheetPr
               Khoản quẹt thanh toán đợt này ({activeTxs.length})
             </span>
             <span className="text-xs font-mono font-bold text-[#0F3D39]">
-              {formatVND(activeAmount)}
+              {formatVND(grossAmount)}
             </span>
           </div>
 

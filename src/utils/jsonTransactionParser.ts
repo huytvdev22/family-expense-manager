@@ -1,6 +1,14 @@
 import type { Category, CategoryKey, CreditCard, FinancialGoal, DebtPaymentType, PaymentMethod } from '../types';
 import { getLocalDateString } from './currency';
 
+function stripVietnameseTones(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D');
+}
+
 export interface ParsedTransactionItem {
   id: string; // Tạm thời dùng cho danh sách review
   selected: boolean;
@@ -386,13 +394,24 @@ export function parseAITransactionsJson(
     const rawIsCashback = item.isCashback === true || String(item.isCashback).toLowerCase() === 'true';
     const rawCatLower = String(item.category || item.danhMuc || item.phanLoai || '').toLowerCase();
     const noteLowerForCard = note.toLowerCase();
+    const noteNormalized = stripVietnameseTones(noteLowerForCard);
+
+    // Nhận diện khoản nghi là thanh toán sao kê / trả dư nợ thẻ tín dụng (trên sao kê ngân hàng hoặc sao kê thẻ "PAYMENT - THANK YOU")
+    const isPotentialSettlement =
+      item.isCardSettlement === true ||
+      String(item.isCardSettlement).toLowerCase() === 'true' ||
+      /thanh\s*toan\s*(du\s*no\s*)?(sao\s*ke\s*)?the(\s*tin\s*dung)?|tra\s*(du\s*)?no\s*the|tat\s*toan\s*the|sao\s*ke\s*the|payment[\s\-_]*thank\s*you|card\s*settlement/i.test(
+        noteNormalized
+      );
 
     const isCashback =
+      !isPotentialSettlement &&
       type === 'INCOME' &&
       (rawIsCashback ||
         rawCatLower.includes('hoàn tiền') ||
         rawCatLower.includes('cashback') ||
-        noteLowerForCard.includes('cashback'));
+        noteLowerForCard.includes('cashback') ||
+        noteNormalized.includes('hoan tien'));
 
     const isExplicitCash =
       rawPaymentMethod === 'CASH' ||
@@ -418,23 +437,16 @@ export function parseAITransactionsJson(
         (isCreditCardFlag ? findMatchingCreditCard(note, creditCards) || fallbackCard : undefined)
       : undefined;
 
-    // Giao dịch là thẻ tín dụng khi: không bị ép CASH, không gắn nợ vay, và có thẻ khớp hoặc đánh dấu CREDIT_CARD/Cashback
+    // Giao dịch là thẻ tín dụng khi: không bị ép CASH, không gắn nợ vay, không phải dòng thanh toán sao kê, và có thẻ khớp hoặc đánh dấu CREDIT_CARD/Cashback
     const useCreditCard =
       !goalId &&
       !isExplicitCash &&
+      !isPotentialSettlement &&
       ((type === 'EXPENSE' && (Boolean(matchedCard) || rawPaymentMethod.includes('CREDIT'))) || isCashback);
 
     const paymentMethod: PaymentMethod = useCreditCard ? 'CREDIT_CARD' : 'CASH';
-    const cardId = useCreditCard ? matchedCard?.id : undefined;
-    const cardName = useCreditCard ? (matchedCard?.name || rawCardName || undefined) : undefined;
-
-    // Nhận diện khoản nghi là trả sao kê thẻ tín dụng trên sao kê ngân hàng (tạm bỏ chọn để tránh đếm trùng)
-    const isPotentialSettlement =
-      type === 'EXPENSE' &&
-      !useCreditCard &&
-      (item.isCardSettlement === true ||
-        String(item.isCardSettlement).toLowerCase() === 'true' ||
-        /thanh\s*toan\s*(du\s*no\s*)?the\s*tin\s*dung|tra\s*no\s*the|sao\s*ke\s*the|payment\s*thank\s*you/i.test(note));
+    const cardId = useCreditCard || isPotentialSettlement ? matchedCard?.id : undefined;
+    const cardName = useCreditCard || isPotentialSettlement ? (matchedCard?.name || rawCardName || undefined) : undefined;
 
     // Map danh mục (nếu có gắn nợ thì ưu tiên danh mục Trả nợ ngân hàng; nếu hoàn tiền thẻ ưu tiên Hoàn tiền thẻ)
     let matchedCategory: Category;

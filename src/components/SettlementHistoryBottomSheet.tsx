@@ -12,14 +12,17 @@ import {
   Plus,
   Check,
   X,
-  Trash2
+  Trash2,
+  Pencil
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatVND, formatCompactVND, formatDisplayDate, getLocalDateString } from '../utils/currency';
+import { getSettledCashbackTxIdSet, isCashbackTransactionSettled } from '../utils/creditCardBilling';
 import { playActionClick } from '../utils/audio';
 import { triggerHaptic } from '../utils/haptics';
 import { BottomSheet } from './BottomSheet';
-import type { SettlementBatch } from '../types';
+import { EditTransactionModal } from './EditTransactionModal';
+import type { SettlementBatch, Transaction } from '../types';
 
 interface SettlementHistoryBottomSheetProps {
   isOpen: boolean;
@@ -54,7 +57,9 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
   const [receivedBy, setReceivedBy] = useState<'Chồng' | 'Vợ'>(userRole || 'Chồng');
   const [cashbackDate, setCashbackDate] = useState<string>(getLocalDateString());
   const [cashbackNote, setCashbackNote] = useState<string>('');
+  const [applyToCardBalance, setApplyToCardBalance] = useState<boolean>(true);
   const [isSavingCashback, setIsSavingCashback] = useState<boolean>(false);
+  const [editingCashbackTx, setEditingCashbackTx] = useState<Transaction | null>(null);
 
   const displayAmount = (amount: number) => {
     return compactCurrency ? formatCompactVND(amount) : formatVND(amount);
@@ -79,6 +84,7 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
     setCashbackDate(getLocalDateString());
     setCashbackRaw('');
     setCashbackNote('');
+    setApplyToCardBalance(true);
     setShowAddCashback(true);
   };
 
@@ -94,7 +100,7 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
 
     try {
       setIsSavingCashback(true);
-      await recordCardCashback(targetCardId, cashbackNumeric, receivedBy, cashbackDate, cashbackNote);
+      await recordCardCashback(targetCardId, cashbackNumeric, receivedBy, cashbackDate, cashbackNote, applyToCardBalance);
       setShowAddCashback(false);
       setCashbackRaw('');
       setCashbackNote('');
@@ -117,11 +123,11 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
     }
   };
 
-  // Các khoản cashback độc lập (không gắn trực tiếp với một settlementBatchId hoặc hiển thị tất cả)
-  const batchCashbackTxIds = new Set(
-    settlementBatches.map((b) => b.cashbackTxId).filter(Boolean) as string[]
+  // Các khoản cashback độc lập chưa gắn vào một đợt quyết toán nào
+  const batchCashbackTxIds = getSettledCashbackTxIdSet(settlementBatches);
+  const standaloneCashbacks = cashbackTransactions.filter(
+    (tx) => !isCashbackTransactionSettled(tx, batchCashbackTxIds)
   );
-  const standaloneCashbacks = cashbackTransactions.filter((tx) => !batchCashbackTxIds.has(tx.id));
 
   return (
     <BottomSheet
@@ -305,6 +311,19 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
                 className="w-full px-3 py-2 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs text-[#1C1917] focus:outline-none focus:border-[#059669] focus:bg-white"
               />
 
+              {/* Tùy chọn cấn trừ trực tiếp vào dư nợ thẻ */}
+              <label className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[#E6E2DA] bg-[#FAF9F6] text-xs cursor-pointer select-none">
+                <span className="text-[#1C1917] font-medium">
+                  Cấn trừ trực tiếp vào dư nợ thẻ tín dụng
+                </span>
+                <input
+                  type="checkbox"
+                  checked={applyToCardBalance}
+                  onChange={(e) => setApplyToCardBalance(e.target.checked)}
+                  className="w-4 h-4 accent-[#059669] cursor-pointer"
+                />
+              </label>
+
               <div className="flex items-center justify-end gap-2 pt-1">
                 <button
                   type="button"
@@ -326,7 +345,7 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
           )}
         </div>
 
-        {/* Danh sách các khoản Cashback độc lập (nếu có) */}
+        {/* Danh sách các khoản Cashback độc lập chưa quyết toán */}
         {standaloneCashbacks.length > 0 && (
           <div className="space-y-2">
             <h4 className="text-[11px] font-bold text-[#78716C] uppercase tracking-wider px-0.5 flex items-center gap-1.5">
@@ -334,40 +353,67 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
               <span>Khoản hoàn tiền thẻ độc lập ({standaloneCashbacks.length})</span>
             </h4>
             <div className="divide-y divide-[#E6E2DA]/60 border border-[#E6E2DA] rounded-2xl overflow-hidden bg-white shadow-2xs">
-              {standaloneCashbacks.map((tx) => (
-                <div
-                  key={tx.id}
-                  className="p-3 flex items-center justify-between gap-2 text-xs hover:bg-[#FAF9F6]"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="px-1.5 py-0.2 rounded-md bg-[#ECFDF5] text-[#059669] font-mono text-[10px] font-bold border border-[#A7F3D0]">
-                        {tx.cardName || 'Thẻ tín dụng'}
-                      </span>
-                      <p className="font-semibold text-[#1C1917] truncate">
-                        {tx.note || 'Hoàn tiền thẻ tín dụng'}
+              {standaloneCashbacks.map((tx) => {
+                const isDeducting = tx.applyToCardBalance !== false;
+                return (
+                  <div
+                    key={tx.id}
+                    onClick={() => setEditingCashbackTx(tx)}
+                    className="p-3 flex items-center justify-between gap-2 text-xs hover:bg-[#FAF9F6] cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-1.5 py-0.2 rounded-md bg-[#ECFDF5] text-[#059669] font-mono text-[10px] font-bold border border-[#A7F3D0]">
+                          {tx.cardName || 'Thẻ tín dụng'}
+                        </span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded-md text-[9px] font-semibold border ${
+                            isDeducting
+                              ? 'bg-[#E7EFEF] text-[#0F3D39] border-[#0F3D39]/20'
+                              : 'bg-[#F5F3EF] text-[#78716C] border-[#E6E2DA]'
+                          }`}
+                        >
+                          {isDeducting ? 'Đang trừ dư nợ' : 'Không trừ dư nợ'}
+                        </span>
+                        <p className="font-semibold text-[#1C1917] truncate">
+                          {tx.note || 'Hoàn tiền thẻ tín dụng'}
+                        </p>
+                      </div>
+                      <p className="text-[10px] text-[#78716C] font-mono mt-0.5">
+                        {formatDisplayDate(tx.date)} • {tx.paidBy} nhận
                       </p>
                     </div>
-                    <p className="text-[10px] text-[#78716C] font-mono mt-0.5">
-                      {formatDisplayDate(tx.date)} • {tx.paidBy} nhận
-                    </p>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono font-bold text-[#059669] tabular-nums">
-                      +{displayAmount(tx.amount)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => removeTransaction(tx)}
-                      className="p-1 text-[#A8A29E] hover:text-[#DC2626] rounded-lg hover:bg-[#FEF2F2] transition-colors cursor-pointer"
-                      title="Xóa khoản hoàn tiền này"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono font-bold text-[#059669] tabular-nums">
+                        +{displayAmount(tx.amount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingCashbackTx(tx);
+                        }}
+                        className="p-1 text-[#A8A29E] hover:text-[#0F3D39] rounded-lg hover:bg-[#F5F3EF] transition-colors cursor-pointer"
+                        title="Sửa khoản hoàn tiền này"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeTransaction(tx);
+                        }}
+                        className="p-1 text-[#A8A29E] hover:text-[#DC2626] rounded-lg hover:bg-[#FEF2F2] transition-colors cursor-pointer"
+                        title="Xóa khoản hoàn tiền này"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -442,6 +488,14 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
                               <Calendar className="w-3 h-3 text-[#0F3D39]" />
                               Ngày quyết toán: <strong className="text-[#0F3D39]">{formatDisplayDate(batch.settledAt)}</strong>
                             </span>
+                            {batch.statementDate && (
+                              <>
+                                <span className="text-[#D3CDC2]">•</span>
+                                <span className="text-[10px] font-mono text-[#78716C]">
+                                  Kỳ chốt {formatDisplayDate(batch.statementDate)}
+                                </span>
+                              </>
+                            )}
                             <span className="text-[#D3CDC2]">•</span>
                             <span
                               className={`px-1.5 py-0.2 rounded-md font-medium text-[10px] ${
@@ -577,6 +631,16 @@ export const SettlementHistoryBottomSheet: React.FC<SettlementHistoryBottomSheet
           )}
         </div>
       </div>
+
+      {/* Modal sửa khoản cashback độc lập */}
+      {editingCashbackTx && (
+        <EditTransactionModal
+          isOpen={Boolean(editingCashbackTx)}
+          onClose={() => setEditingCashbackTx(null)}
+          transaction={editingCashbackTx}
+          zIndex="z-80"
+        />
+      )}
     </BottomSheet>
   );
 };

@@ -75,6 +75,7 @@ export interface Transaction {
   settledBy?: 'Chồng' | 'Vợ'; // Ai là người chi tiền thanh toán sao kê thẻ
   settlementBatchId?: string; // ID đợt quyết toán liên kết
   isCashback?: boolean; // Đánh dấu giao dịch thu nhập là tiền hoàn (Cashback) từ thẻ tín dụng
+  applyToCardBalance?: boolean; // Có cấn trừ trực tiếp vào dư nợ thẻ tín dụng hay không (mặc định true)
 }
 
 export type GoalType = 'DEBT_PAYOFF' | 'SAVINGS';
@@ -169,12 +170,24 @@ export interface CreditCard {
 
 export interface UnsettledCardGroup {
   card: CreditCard;
+  currentStatementDate: string; // Ngày chốt sao kê kỳ đến hạn ("YYYY-MM-DD")
+  nextStatementDate: string; // Ngày chốt sao kê kỳ kế tiếp ("YYYY-MM-DD")
   statementTxs: Transaction[];
-  statementAmount: number;
+  statementGrossAmount: number; // Tổng chi tiêu gốc kỳ đến hạn (trước cashback)
+  statementCashbackTxs: Transaction[]; // Các khoản hoàn tiền thuộc kỳ đến hạn
+  statementCashbackAmount: number; // Tổng tiền hoàn được cấn trừ vào kỳ đến hạn
+  statementAmount: number; // Số tiền thực trả kỳ đến hạn sau khi trừ cashback
   nextCycleTxs: Transaction[];
-  nextCycleAmount: number;
-  transactions: Transaction[]; // Toàn bộ giao dịch quẹt thẻ chưa tất toán
-  totalAmount: number; // Tổng dư nợ thẻ (statementAmount + nextCycleAmount)
+  nextCycleGrossAmount: number; // Tổng chi tiêu gốc kỳ kế tiếp
+  nextCycleCashbackTxs: Transaction[]; // Các khoản hoàn tiền thuộc kỳ kế tiếp
+  nextCycleCashbackAmount: number; // Tổng cashback kỳ kế tiếp (bao gồm phần dư từ kỳ trước nếu có)
+  carryOverCashbackAmount?: number; // Phần cashback dư từ kỳ trước chuyển sang kỳ kế tiếp
+  nextCycleAmount: number; // Dư nợ ròng kỳ kế tiếp sau khi trừ cashback
+  transactions: Transaction[]; // Toàn bộ giao dịch chi tiêu quẹt thẻ chưa tất toán
+  unsettledCashbackTxs: Transaction[]; // Toàn bộ giao dịch cashback chưa quyết toán được cấn trừ
+  totalGrossAmount: number; // Tổng chi tiêu gốc chưa tất toán
+  totalCashbackAmount: number; // Tổng cashback chưa quyết toán được cấn trừ
+  totalAmount: number; // Tổng dư nợ thẻ ròng (Math.max(0, totalGrossAmount - totalCashbackAmount))
   currentDueDate: string; // Hạn sao kê kỳ này
   nextDueDate: string; // Hạn sao kê kỳ kế tiếp
 }
@@ -228,6 +241,12 @@ export interface SettlementBatch {
   cashbackAmount?: number; // Tiền hoàn thẻ (Cashback) được khấu trừ trong đợt quyết toán
   netAmount?: number; // Số tiền thực trả sau khi trừ cashback (amount - cashbackAmount)
   cashbackTxId?: string; // ID giao dịch thu nhập Cashback được tạo tự động (nếu có)
+  cashbackTxIds?: string[]; // Toàn bộ ID giao dịch cashback gắn với đợt quyết toán
+  appliedCashbackTxIds?: string[]; // Các ID giao dịch cashback có sẵn được cấn trừ vào đợt này
+  createdCashbackTxId?: string; // ID giao dịch cashback mới tạo ngay lúc quyết toán
+  statementDate?: string; // Ngày chốt sao kê của kỳ quyết toán ("YYYY-MM-DD")
+  dueDate?: string; // Hạn thanh toán của kỳ quyết toán ("YYYY-MM-DD")
+  mode?: 'STATEMENT_ONLY' | 'ALL'; // Chế độ quyết toán
   txIds: string[];
   settledAt: string; // Ngày quyết toán ("YYYY-MM-DD")
   settledBy: 'Chồng' | 'Vợ'; // Người quyết toán

@@ -81,6 +81,11 @@ service cloud.firestore {
       match /credit_cards/{cardId} {
         allow read, write: if isHouseholdMember(householdId);
       }
+
+      // 2.8. Sub-collection: Lịch sử đợt quyết toán sao kê thẻ (settlement_batches)
+      match /settlement_batches/{batchId} {
+        allow read, write: if isHouseholdMember(householdId);
+      }
     }
 
     // 3. Hệ thống mã mời (invitations)
