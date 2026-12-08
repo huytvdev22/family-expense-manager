@@ -19,7 +19,8 @@ import {
   Landmark,
   CreditCard as CreditCardIcon,
   ExternalLink,
-  AlertTriangle
+  AlertTriangle,
+  RotateCcw
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatVND, getLocalDateString } from '../utils/currency';
@@ -46,6 +47,9 @@ import {
   saveAIBatchDraft
 } from '../utils/aiDraftStorage';
 import type { Category, DebtPaymentType, Transaction } from '../types';
+
+type DeletedTxRecord = { item: ParsedTransactionItem; index: number };
+type DeletedPendingRecord = { item: ParsedPendingItem; index: number };
 
 interface AIBatchImportModalProps {
   isOpen: boolean;
@@ -95,7 +99,19 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
   const [parsedPendingItems, setParsedPendingItems] = useState<ParsedPendingItem[]>([]);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [isRestoredDraft, setIsRestoredDraft] = useState<boolean>(false);
+  const [deletedTxStack, setDeletedTxStack] = useState<DeletedTxRecord[]>([]);
+  const [deletedPendingStack, setDeletedPendingStack] = useState<DeletedPendingRecord[]>([]);
+  const [recentlyRestoredId, setRecentlyRestoredId] = useState<string | null>(null);
   const isDraftHydratedRef = useRef<boolean>(false);
+  const restoreHighlightTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (restoreHighlightTimerRef.current !== null) {
+        window.clearTimeout(restoreHighlightTimerRef.current);
+      }
+    };
+  }, []);
 
   // Lấy danh sách tên thành viên trong tổ ấm
   const memberNames = useMemo(() => {
@@ -162,6 +178,9 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     setIsSubmitting(false);
     setCopiedPrompt(false);
     setIsRestoredDraft(false);
+    setDeletedTxStack([]);
+    setDeletedPendingStack([]);
+    setRecentlyRestoredId(null);
   };
 
   // Khôi phục bản nháp (nếu có) hoặc reset form khi mở modal
@@ -184,6 +203,9 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
       setIsSubmitting(false);
       setCopiedPrompt(false);
       setIsRestoredDraft(true);
+      setDeletedTxStack([]);
+      setDeletedPendingStack([]);
+      setRecentlyRestoredId(null);
     } else {
       resetModalStateToDefault();
     }
@@ -468,6 +490,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         return;
       }
       setParsedPendingItems(result.items);
+      setDeletedPendingStack([]);
+      setRecentlyRestoredId(null);
       setIsReviewMode(true);
       setParseError(null);
       showToast(`Đã nhận diện thành công ${result.items.length} khoản chờ!`, 'success');
@@ -486,6 +510,8 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
         return;
       }
       setParsedTransactions(result.items);
+      setDeletedTxStack([]);
+      setRecentlyRestoredId(null);
       setIsReviewMode(true);
       setParseError(null);
       showToast(`Đã nhận diện thành công ${result.items.length} giao dịch!`, 'success');
@@ -524,18 +550,96 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
     );
   };
 
-  // Xóa 1 giao dịch khỏi danh sách
-  const handleDeleteTxItem = (id: string) => {
+  const triggerRestoreHighlight = (id: string) => {
+    setRecentlyRestoredId(id);
+    if (restoreHighlightTimerRef.current !== null) {
+      window.clearTimeout(restoreHighlightTimerRef.current);
+    }
+    restoreHighlightTimerRef.current = window.setTimeout(() => {
+      setRecentlyRestoredId((prev) => (prev === id ? null : prev));
+    }, 1400);
+  };
+
+  // Xóa 1 giao dịch khỏi danh sách (lưu vào Undo stack trừ khi đã quyết toán thật)
+  const handleDeleteTxItem = (id: string, options?: { recordUndo?: boolean }) => {
     playActionClick();
     triggerHaptic(10);
+    const targetIndex = parsedTransactions.findIndex((item) => item.id === id);
+    if (targetIndex === -1) return;
+    const targetItem = parsedTransactions[targetIndex];
+    if (options?.recordUndo ?? true) {
+      setDeletedTxStack((prev) => [...prev, { item: targetItem, index: targetIndex }]);
+    }
     setParsedTransactions((prev) => prev.filter((item) => item.id !== id));
   };
 
-  // Xóa 1 khoản chờ khỏi danh sách
+  // Hoàn tác xóa giao dịch gần nhất về đúng vị trí ban đầu
+  const handleUndoDeleteTx = () => {
+    if (deletedTxStack.length === 0) return;
+    playActionClick();
+    triggerHaptic(10);
+    const lastDeleted = deletedTxStack[deletedTxStack.length - 1];
+    setDeletedTxStack((prev) => prev.slice(0, -1));
+    setParsedTransactions((prev) => {
+      if (prev.some((tx) => tx.id === lastDeleted.item.id)) return prev;
+      const insertAt = Math.min(lastDeleted.index, prev.length);
+      const next = [...prev];
+      next.splice(insertAt, 0, lastDeleted.item);
+      return next;
+    });
+    triggerRestoreHighlight(lastDeleted.item.id);
+  };
+
+  // Xóa 1 khoản chờ khỏi danh sách (lưu vào Undo stack)
   const handleDeletePendingItem = (id: string) => {
     playActionClick();
     triggerHaptic(10);
+    const targetIndex = parsedPendingItems.findIndex((item) => item.id === id);
+    if (targetIndex === -1) return;
+    const targetItem = parsedPendingItems[targetIndex];
+    setDeletedPendingStack((prev) => [...prev, { item: targetItem, index: targetIndex }]);
     setParsedPendingItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  // Hoàn tác xóa khoản chờ gần nhất về đúng vị trí ban đầu
+  const handleUndoDeletePending = () => {
+    if (deletedPendingStack.length === 0) return;
+    playActionClick();
+    triggerHaptic(10);
+    const lastDeleted = deletedPendingStack[deletedPendingStack.length - 1];
+    setDeletedPendingStack((prev) => prev.slice(0, -1));
+    setParsedPendingItems((prev) => {
+      if (prev.some((item) => item.id === lastDeleted.item.id)) return prev;
+      const insertAt = Math.min(lastDeleted.index, prev.length);
+      const next = [...prev];
+      next.splice(insertAt, 0, lastDeleted.item);
+      return next;
+    });
+    triggerRestoreHighlight(lastDeleted.item.id);
+  };
+
+  const activeUndoCount =
+    selectedPurpose === 'PENDING' ? deletedPendingStack.length : deletedTxStack.length;
+
+  const lastDeletedLabel = useMemo(() => {
+    if (selectedPurpose === 'PENDING') {
+      const last = deletedPendingStack[deletedPendingStack.length - 1]?.item;
+      if (!last) return '';
+      const raw = last.name.trim() || last.categoryName || formatVND(last.amount);
+      return raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
+    }
+    const last = deletedTxStack[deletedTxStack.length - 1]?.item;
+    if (!last) return '';
+    const raw = last.note.trim() || last.categoryName || formatVND(last.amount);
+    return raw.length > 36 ? `${raw.slice(0, 36)}…` : raw;
+  }, [selectedPurpose, deletedPendingStack, deletedTxStack]);
+
+  const handleActiveUndo = () => {
+    if (selectedPurpose === 'PENDING') {
+      handleUndoDeletePending();
+    } else {
+      handleUndoDeleteTx();
+    }
   };
 
   // Thống kê tổng tiền cho màn review giao dịch
@@ -743,49 +847,68 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
       bodyClassName="p-0 flex flex-col"
       footer={
         isReviewMode ? (
-          <div className="p-3 sm:p-4 bg-white border-t border-[#E6E2DA] flex items-center justify-between gap-2">
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={() => {
-                playActionClick();
-                triggerHaptic(8);
-                setIsReviewMode(false);
-              }}
-              className="px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] hover:bg-[#FAF9F6] text-[#78716C] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer min-h-[42px]"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Dán lại</span>
-            </button>
+          <div className="bg-white">
+            {activeUndoCount > 0 && (
+              <div className="px-3 sm:px-4 py-2 bg-[#FAF9F6] border-b border-[#E6E2DA] flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#78716C] truncate min-w-0">
+                  Đã xóa: <strong className="text-[#1C1917] font-semibold">"{lastDeletedLabel}"</strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleActiveUndo}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#E7EFEF] border border-[#0F3D39]/30 text-[#0F3D39] text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer min-h-[34px] active:scale-95 disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{activeUndoCount > 1 ? `Hoàn tác (${activeUndoCount})` : 'Hoàn tác'}</span>
+                </button>
+              </div>
+            )}
 
-            <button
-              type="button"
-              disabled={
-                isSubmitting ||
-                (selectedPurpose === 'PENDING' ? selectedPendingCount === 0 : selectedTxCount === 0)
-              }
-              onClick={handleApproveAndSave}
-              className={`flex-1 px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 shadow-2xs active:scale-95 transition-all cursor-pointer min-h-[42px] ${
-                selectedPurpose === 'PENDING'
-                  ? 'bg-[#15803D] hover:bg-[#166534]'
-                  : 'bg-[#0F3D39] hover:bg-[#174E4A]'
-              } disabled:opacity-50 disabled:pointer-events-none`}
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Đang lưu dữ liệu...</span>
-                </>
-              ) : (
-                <>
-                  <Check className="w-4 h-4 stroke-[2.5]" />
-                  <span>
-                    Phê duyệt & Lưu (
-                    {selectedPurpose === 'PENDING' ? selectedPendingCount : selectedTxCount})
-                  </span>
-                </>
-              )}
-            </button>
+            <div className="p-3 sm:p-4 bg-white border-t border-[#E6E2DA] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  playActionClick();
+                  triggerHaptic(8);
+                  setIsReviewMode(false);
+                }}
+                className="px-3.5 py-2.5 rounded-xl border border-[#E6E2DA] hover:bg-[#FAF9F6] text-[#78716C] text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer min-h-[42px]"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Dán lại</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={
+                  isSubmitting ||
+                  (selectedPurpose === 'PENDING' ? selectedPendingCount === 0 : selectedTxCount === 0)
+                }
+                onClick={handleApproveAndSave}
+                className={`flex-1 px-4 py-2.5 rounded-xl text-white text-xs font-bold flex items-center justify-center gap-2 shadow-2xs active:scale-95 transition-all cursor-pointer min-h-[42px] ${
+                  selectedPurpose === 'PENDING'
+                    ? 'bg-[#15803D] hover:bg-[#166534]'
+                    : 'bg-[#0F3D39] hover:bg-[#174E4A]'
+                } disabled:opacity-50 disabled:pointer-events-none`}
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Đang lưu dữ liệu...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4 stroke-[2.5]" />
+                    <span>
+                      Phê duyệt & Lưu (
+                      {selectedPurpose === 'PENDING' ? selectedPendingCount : selectedTxCount})
+                    </span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         ) : (
           activeTab === 'IMPORT' && (
@@ -984,6 +1107,21 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
 
               {/* DANH SÁCH THẺ GIAO DỊCH (SỔ CÁI) */}
               {selectedPurpose !== 'PENDING' && (
+                parsedTransactions.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#E6E2DA] bg-[#FAF9F6] p-6 text-center space-y-2.5">
+                    <p className="text-xs text-[#78716C]">Danh sách xem trước hiện đang trống.</p>
+                    {activeUndoCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleUndoDeleteTx}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#E7EFEF] border border-[#0F3D39]/30 text-[#0F3D39] text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Hoàn tác mục vừa xóa</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
                 <div className="space-y-3">
                   {parsedTransactions.map((tx) => {
                     const isExpense = tx.type === 'EXPENSE';
@@ -995,7 +1133,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                           tx.selected
                             ? 'bg-white border-[#0F3D39]/30 shadow-2xs'
                             : 'bg-[#FAF9F6] border-[#E6E2DA] opacity-60'
-                        }`}
+                        } ${recentlyRestoredId === tx.id ? 'ring-2 ring-[#0F3D39]/30' : ''}`}
                       >
                         {/* Hàng 1: Checkbox, Phân loại Thu/Chi, Số tiền & Nút xóa */}
                         <div className="flex items-center justify-between gap-2">
@@ -1076,13 +1214,16 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                         </div>
 
                         {/* Hàng 2: Ghi chú */}
-                        <div>
-                          <input
-                            type="text"
+                        <div
+                          className="auto-grow-textarea-wrap text-[11px] sm:text-xs leading-snug text-[#1C1917]"
+                          data-replicated-value={tx.note}
+                        >
+                          <textarea
+                            rows={2}
                             value={tx.note}
                             onChange={(e) => handleUpdateTxField(tx.id, { note: e.target.value })}
                             placeholder="Ghi chú nội dung giao dịch..."
-                            className="w-full text-xs p-2 rounded-xl border border-[#E6E2DA] bg-white focus:border-[#0F3D39] outline-hidden"
+                            className="auto-grow-textarea px-2.5 py-2 rounded-xl border border-[#E6E2DA] bg-white focus:border-[#0F3D39] outline-hidden text-[11px] sm:text-xs leading-snug text-[#1C1917] placeholder:text-[#A8A29E]"
                           />
                         </div>
 
@@ -1200,7 +1341,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                                         matchedCycle.cashbackTxs.map((cb) => cb.id),
                                         matchedCycle.cycleKey
                                       );
-                                      handleDeleteTxItem(tx.id);
+                                      handleDeleteTxItem(tx.id, { recordUndo: false });
                                     } catch (err) {
                                       console.error('Lỗi khi quyết toán nhanh từ dòng sao kê:', err);
                                     }
@@ -1354,10 +1495,26 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                     );
                   })}
                 </div>
+                )
               )}
 
               {/* DANH SÁCH THẺ KHOẢN CHỜ THANH TOÁN (PENDING) */}
               {selectedPurpose === 'PENDING' && (
+                parsedPendingItems.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#E6E2DA] bg-[#FAF9F6] p-6 text-center space-y-2.5">
+                    <p className="text-xs text-[#78716C]">Danh sách xem trước hiện đang trống.</p>
+                    {activeUndoCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleUndoDeletePending}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#E7EFEF] border border-[#0F3D39]/30 text-[#0F3D39] text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Hoàn tác mục vừa xóa</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
                 <div className="space-y-3">
                   {parsedPendingItems.map((item) => (
                     <div
@@ -1366,7 +1523,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                         item.selected
                           ? 'bg-white border-[#15803D]/40 shadow-2xs'
                           : 'bg-[#FAF9F6] border-[#E6E2DA] opacity-60'
-                      }`}
+                      } ${recentlyRestoredId === item.id ? 'ring-2 ring-[#15803D]/30' : ''}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
@@ -1410,13 +1567,16 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                       </div>
 
                       {/* Tên khoản chi */}
-                      <div>
-                        <input
-                          type="text"
+                      <div
+                        className="auto-grow-textarea-wrap text-[11px] sm:text-xs leading-snug font-semibold text-[#1C1917]"
+                        data-replicated-value={item.name}
+                      >
+                        <textarea
+                          rows={2}
                           value={item.name}
                           onChange={(e) => handleUpdatePendingField(item.id, { name: e.target.value })}
                           placeholder="Tên khoản chi (VD: Tiền điện sinh hoạt, Học phí...)"
-                          className="w-full text-xs p-2 rounded-xl border border-[#E6E2DA] bg-white focus:border-[#15803D] outline-hidden font-semibold"
+                          className="auto-grow-textarea px-2.5 py-2 rounded-xl border border-[#E6E2DA] bg-white focus:border-[#15803D] outline-hidden text-[11px] sm:text-xs leading-snug font-semibold text-[#1C1917] placeholder:text-[#A8A29E]"
                         />
                       </div>
 
@@ -1456,6 +1616,7 @@ export const AIBatchImportModal: React.FC<AIBatchImportModalProps> = ({
                     </div>
                   ))}
                 </div>
+                )
               )}
             </div>
           ) : (
